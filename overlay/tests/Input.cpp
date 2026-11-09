@@ -55,14 +55,20 @@ namespace {
 
     using TimePoint = KeyboardInterpreter::Clock::time_point;
 
+    QStringList heldLabels(const KeyboardInterpreter& interpreter) {
+        QStringList labels;
+        for (const HeldKey& item : interpreter.heldKeyItems()) {
+            labels.push_back(item.label());
+        }
+        return labels;
+    }
+
     void send(KeyboardInterpreter& interpreter, const ProtocolMessage& message, TimePoint now) {
-        QString                     error;
-        [[maybe_unused]] const auto actions = interpreter.process(message, now, &error);
-        check(error.isEmpty(), "valid keyboard message interpreted without error");
+        check(interpreter.process(message, now).has_value(), "valid keyboard message interpreted without error");
     }
 
     KeyboardSnapshotMessage snapshot(const KeymapFixture& keymap, std::uint32_t id = 1, std::uint32_t rate = 0, std::uint32_t delay = 0) {
-        return {.id = id, .name = QStringLiteral("test keyboard"), .keymap = keymap.text, .repeatRate = rate, .repeatDelay = delay};
+        return {.id = id, .name = QStringLiteral("test keyboard"), .keymap = keymap.text, .repeatInfo = {.rate = rate, .delay = delay}};
     }
 
     KeyMessage key(std::uint32_t id, std::uint32_t code, bool pressed, std::uint32_t timeMs = 1) {
@@ -70,10 +76,9 @@ namespace {
     }
 
     std::vector<InterpretedAction> process(KeyboardInterpreter& interpreter, const ProtocolMessage& message, TimePoint now) {
-        QString error;
-        auto    actions = interpreter.process(message, now, &error);
-        check(error.isEmpty(), "keyboard message interpreted without error");
-        return actions;
+        auto actions = interpreter.process(message, now);
+        check(actions.has_value(), "keyboard message interpreted without error");
+        return actions.value_or(std::vector<InterpretedAction>{});
     }
 
     void testTextAndXkbOffset() {
@@ -96,8 +101,8 @@ namespace {
         send(interpreter, snapshot(keymap), now);
 
         check(process(interpreter, key(1, 42, true), now).empty(), "modifier press is held rather than appended");
-        check(interpreter.heldModifiers() == QStringLiteral("Shift"), "held modifier is exposed immediately");
-        send(interpreter, ModifiersMessage{.keyboardId = 1, .depressed = keymap.shiftMask}, now);
+        check(heldLabels(interpreter) == QStringList{QStringLiteral("Shift")}, "held modifier is exposed immediately");
+        send(interpreter, ModifiersMessage{.keyboardId = 1, .modifiers = {.depressed = keymap.shiftMask}}, now);
         const auto shifted = process(interpreter, key(1, 30, true, 2), now);
         check(shifted.size() == 1 && shifted.front().kind == InterpretedActionKind::Text && shifted.front().text == QStringLiteral("A"),
               "Shift+A produces text A instead of a modifier chord");
@@ -105,10 +110,10 @@ namespace {
         check(process(interpreter, key(1, 30, false, 3), now).empty(), "shifted letter release emits nothing");
         check(process(interpreter, key(1, 42, false, 4), now).empty(), "modifier used for text is not emitted as a standalone key");
         send(interpreter, ModifiersMessage{.keyboardId = 1}, now);
-        check(interpreter.heldModifiers().isEmpty(), "released modifier is no longer held");
+        check(heldLabels(interpreter).isEmpty(), "released modifier is no longer held");
 
         process(interpreter, key(1, 42, true, 5), now);
-        send(interpreter, ModifiersMessage{.keyboardId = 1, .depressed = keymap.shiftMask}, now);
+        send(interpreter, ModifiersMessage{.keyboardId = 1, .modifiers = {.depressed = keymap.shiftMask}}, now);
         const auto shiftedNavigation = process(interpreter, key(1, 102, true, 6), now);
         check(shiftedNavigation.size() == 1 && shiftedNavigation.front().kind == InterpretedActionKind::Chord &&
                   shiftedNavigation.front().modifiers == QStringList{QStringLiteral("Shift")} && shiftedNavigation.front().key == QStringLiteral("Home"),
@@ -118,7 +123,7 @@ namespace {
         send(interpreter, ModifiersMessage{.keyboardId = 1}, now);
 
         check(process(interpreter, key(1, 29, true, 9), now).empty(), "standalone Control press is held");
-        check(interpreter.heldModifiers() == QStringLiteral("Ctrl"), "standalone Control is shown while held");
+        check(heldLabels(interpreter) == QStringList{QStringLiteral("Ctrl")}, "standalone Control is shown while held");
         const auto standalone = process(interpreter, key(1, 29, false, 6), now);
         check(standalone.size() == 1 && standalone.front().kind == InterpretedActionKind::Key && standalone.front().key == QStringLiteral("Ctrl"),
               "unused standalone modifier is emitted on release");
@@ -132,7 +137,7 @@ namespace {
         send(interpreter, snapshot(keymap, 2), now);
 
         check(process(interpreter, key(1, 29, true), now).empty(), "Control held on first keyboard");
-        send(interpreter, ModifiersMessage{.keyboardId = 1, .depressed = keymap.controlMask}, now);
+        send(interpreter, ModifiersMessage{.keyboardId = 1, .modifiers = {.depressed = keymap.controlMask}}, now);
         const auto otherKeyboard = process(interpreter, key(2, 46, true), now);
         check(otherKeyboard.size() == 1 && otherKeyboard.front().kind == InterpretedActionKind::Text && otherKeyboard.front().text == QStringLiteral("c"),
               "modifier state on one keyboard does not leak to another");
@@ -164,18 +169,18 @@ namespace {
         send(interpreter, snapshot(keymap, 1, 20, 200), now);
         process(interpreter, key(1, 42, true), now);
         process(interpreter, key(1, 30, true), now);
-        check(interpreter.heldModifiers() == QStringLiteral("Shift"), "held modifier recorded before keymap replacement");
-        check(interpreter.heldKeys().size() == 2, "held-key snapshot includes the modifier and ordinary key");
+        check(heldLabels(interpreter).contains(QStringLiteral("Shift")), "held modifier recorded before keymap replacement");
+        check(heldLabels(interpreter).size() == 2, "held-key snapshot includes the modifier and ordinary key");
         check(interpreter.nextRepeatDeadline() != TimePoint::max(), "repeat active before keymap replacement");
 
         send(interpreter, KeymapMessage{.keyboardId = 1, .keymap = keymap.text}, now + std::chrono::milliseconds(50));
-        check(interpreter.heldModifiers().isEmpty() && interpreter.heldKeys().isEmpty(), "keymap replacement clears observed held keys");
+        check(heldLabels(interpreter).isEmpty(), "keymap replacement clears observed held keys");
         check(interpreter.nextRepeatDeadline() == TimePoint::max(), "keymap replacement cancels repeats");
 
         process(interpreter, key(1, 30, true, 3), now + std::chrono::milliseconds(60));
-        check(interpreter.nextRepeatDeadline() != TimePoint::max() && interpreter.heldKeys() == QStringList{QStringLiteral("a")}, "new key presses use the replacement keymap");
+        check(interpreter.nextRepeatDeadline() != TimePoint::max() && heldLabels(interpreter) == QStringList{QStringLiteral("a")}, "new key presses use the replacement keymap");
         send(interpreter, UnsubscribeKeyboardMessage{.id = 1}, now + std::chrono::milliseconds(70));
-        check(interpreter.nextRepeatDeadline() == TimePoint::max() && interpreter.heldKeys().isEmpty(), "keyboard removal clears held keys and cancels repeats");
+        check(interpreter.nextRepeatDeadline() == TimePoint::max() && heldLabels(interpreter).isEmpty(), "keyboard removal clears held keys and cancels repeats");
         check(process(interpreter, key(1, 30, true, 4), now + std::chrono::milliseconds(80)).empty(), "removed keyboard cannot produce further output");
     }
 
@@ -401,7 +406,7 @@ namespace {
         repeated = interpreter.advance(start + std::chrono::milliseconds(600));
         check(repeated.size() == 1 && repeated.front().repeatCount == 2, "repeat interval follows configured rate");
 
-        send(interpreter, RepeatInfoMessage{.keyboardId = 1, .rate = 20, .delay = 300}, start + std::chrono::milliseconds(650));
+        send(interpreter, RepeatInfoMessage{.keyboardId = 1, .repeatInfo = {.rate = 20, .delay = 300}}, start + std::chrono::milliseconds(650));
         check(interpreter.advance(start + std::chrono::milliseconds(949)).empty(), "repeat setting changes restart the delay for held keys");
         repeated = interpreter.advance(start + std::chrono::milliseconds(950));
         check(repeated.size() == 1 && repeated.front().repeatCount == 3, "updated repeat settings are applied to held keys");
@@ -414,7 +419,7 @@ namespace {
         check(repress.size() == 1 && !repress.front().repeated && repress.front().repeatCount == 0 && repress.front().text == initial.front().text,
               "release and repress produce a new ordinary input while repeat scheduling restarts");
         send(interpreter, CastingStateMessage{.paused = true}, start + std::chrono::seconds(11));
-        check(interpreter.heldModifiers().isEmpty(), "pause clears observed held state");
+        check(heldLabels(interpreter).isEmpty(), "pause clears observed held state");
         check(interpreter.nextRepeatDeadline() == TimePoint::max(), "pause cancels active repeats");
         check(interpreter.advance(start + std::chrono::seconds(20)).empty(), "paused key does not repeat");
 

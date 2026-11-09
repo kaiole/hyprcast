@@ -8,39 +8,47 @@
 #include "hyprcast/protocol/Keymap.hpp"
 #include "hyprcast/protocol/Modifiers.hpp"
 #include "hyprcast/protocol/RepeatInfo.hpp"
+#include "hyprcast/protocol/Wire.hpp"
 #include "hyprland/KeyboardRegistry.hpp"
 #include "hyprland/PluginConfig.hpp"
 #include "libjson/json_value.hpp"
 #include "libjson/serializer.hpp"
 
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace Hyprcast {
     namespace {
+        using namespace Wire;
+
+        [[nodiscard]] std::string key(std::string_view name) {
+            return std::string{name};
+        }
+
         [[nodiscard]] libjson::json_value::object toJsonObject(const SKeyEvent& keyEvent) {
             return libjson::json_value::object{
-                {"time_ms", {.data = static_cast<std::uint64_t>(keyEvent.timeMs)}},
-                {"keycode", {.data = static_cast<std::uint64_t>(keyEvent.keycode)}},
-                {"state", {.data = std::string{keyEvent.state == eKeyState::PRESSED ? "pressed" : "released"}}},
+                {key(FIELD_TIME_MS), {.data = static_cast<std::uint64_t>(keyEvent.timeMs)}},
+                {key(FIELD_KEYCODE), {.data = static_cast<std::uint64_t>(keyEvent.keycode)}},
+                {key(FIELD_STATE), {.data = key(keyEvent.state == eKeyState::PRESSED ? STATE_PRESSED : STATE_RELEASED)}},
             };
         }
 
         [[nodiscard]] libjson::json_value::object toJsonObject(const SModifiers& modifiers) {
             return libjson::json_value::object{
-                {"depressed", {.data = static_cast<std::uint64_t>(modifiers.depressed)}},
-                {"latched", {.data = static_cast<std::uint64_t>(modifiers.latched)}},
-                {"locked", {.data = static_cast<std::uint64_t>(modifiers.locked)}},
-                {"group", {.data = static_cast<std::uint64_t>(modifiers.group)}},
+                {key(FIELD_DEPRESSED), {.data = static_cast<std::uint64_t>(modifiers.depressed)}},
+                {key(FIELD_LATCHED), {.data = static_cast<std::uint64_t>(modifiers.latched)}},
+                {key(FIELD_LOCKED), {.data = static_cast<std::uint64_t>(modifiers.locked)}},
+                {key(FIELD_GROUP), {.data = static_cast<std::uint64_t>(modifiers.group)}},
             };
         }
 
         [[nodiscard]] libjson::json_value::object toJsonObject(const SRepeatInfo& repeatInfo) {
             return libjson::json_value::object{
-                {"rate", {.data = static_cast<std::uint64_t>(repeatInfo.rate)}},
-                {"delay", {.data = static_cast<std::uint64_t>(repeatInfo.delay)}},
+                {key(FIELD_RATE), {.data = static_cast<std::uint64_t>(repeatInfo.rate)}},
+                {key(FIELD_DELAY), {.data = static_cast<std::uint64_t>(repeatInfo.delay)}},
             };
         }
 
@@ -48,61 +56,60 @@ namespace Hyprcast {
             auto jsonObject = toJsonObject(snapshot.modifiers);
             jsonObject.merge(toJsonObject(snapshot.repeatInfo));
 
-            jsonObject.emplace("name", libjson::json_value{.data = std::move(snapshot.name)});
-            jsonObject.emplace("keymap", libjson::json_value{.data = std::move(snapshot.keymap)});
+            jsonObject.emplace(key(FIELD_NAME), libjson::json_value{.data = std::move(snapshot.name)});
+            jsonObject.emplace(key(FIELD_KEYMAP), libjson::json_value{.data = std::move(snapshot.keymap)});
 
             return jsonObject;
         }
 
         [[nodiscard]] libjson::json_value makeEvent(std::string_view eventName, KeyboardId id, libjson::json_value::object jsonObject) {
-            jsonObject.emplace("event", libjson::json_value{.data = std::string{eventName}});
-            jsonObject.emplace("keyboard_id", libjson::json_value{.data = static_cast<std::uint64_t>(id)});
+            jsonObject.emplace(key(FIELD_EVENT), libjson::json_value{.data = key(eventName)});
+            jsonObject.emplace(key(FIELD_KEYBOARD_ID), libjson::json_value{.data = static_cast<std::uint64_t>(id)});
 
             return {.data = std::move(jsonObject)};
         }
 
-        [[nodiscard]] std::string createMessage(KeyboardId id, const SKeyEvent& keyEvent) {
-            return libjson::serialize(makeEvent("key", id, toJsonObject(keyEvent)));
+        [[nodiscard]] std::string keyMessage(KeyboardId id, const SKeyEvent& keyEvent) {
+            return libjson::serialize(makeEvent(EVENT_KEY, id, toJsonObject(keyEvent)));
         }
 
-        [[nodiscard]] std::string createMessage(KeyboardId id, const SModifiers& modifiers) {
-            return libjson::serialize(makeEvent("modifiers", id, toJsonObject(modifiers)));
+        [[nodiscard]] std::string modifiersMessage(KeyboardId id, const SModifiers& modifiers) {
+            return libjson::serialize(makeEvent(EVENT_MODIFIERS, id, toJsonObject(modifiers)));
         }
 
-        [[nodiscard]] std::string createMessage(KeyboardId id, Keymap keymap) {
+        [[nodiscard]] std::string keymapMessage(KeyboardId id, Keymap keymap) {
             libjson::json_value::object jsonObject;
-            jsonObject.emplace("keymap", libjson::json_value{.data = std::move(keymap)});
+            jsonObject.emplace(key(FIELD_KEYMAP), libjson::json_value{.data = std::move(keymap)});
 
-            return libjson::serialize(makeEvent("keymap", id, std::move(jsonObject)));
+            return libjson::serialize(makeEvent(EVENT_KEYMAP, id, std::move(jsonObject)));
         }
 
-        [[nodiscard]] std::string createMessage(KeyboardId id, const SRepeatInfo& repeatInfo) {
-            return libjson::serialize(makeEvent("repeat_info", id, toJsonObject(repeatInfo)));
+        [[nodiscard]] std::string repeatInfoMessage(KeyboardId id, const SRepeatInfo& repeatInfo) {
+            return libjson::serialize(makeEvent(EVENT_REPEAT_INFO, id, toJsonObject(repeatInfo)));
         }
 
-        [[nodiscard]] std::string createMessage(SKeyboardSnapshot snapshot) {
+        [[nodiscard]] std::string subscribeMessage(SKeyboardSnapshot snapshot) {
             const auto id = snapshot.id;
-            return libjson::serialize(makeEvent("subscribe_keyboard", id, toJsonObject(std::move(snapshot))));
+            return libjson::serialize(makeEvent(EVENT_SUBSCRIBE_KEYBOARD, id, toJsonObject(std::move(snapshot))));
         }
 
-        [[nodiscard]] std::string createMessage(KeyboardId id) {
-            return libjson::serialize(makeEvent("unsubscribe_keyboard", id, libjson::json_value::object{}));
+        [[nodiscard]] std::string unsubscribeMessage(KeyboardId id) {
+            return libjson::serialize(makeEvent(EVENT_UNSUBSCRIBE_KEYBOARD, id, libjson::json_value::object{}));
         }
 
-        [[nodiscard]] std::string createMessage(bool isPaused) {
-            // KeyboardId's begin at 1.
-            constexpr int GLOBAL_EVENT_ID = 0;
-            return libjson::serialize(makeEvent("casting_state", GLOBAL_EVENT_ID, libjson::json_value::object{{"paused", {.data = isPaused}}}));
+        [[nodiscard]] std::string castingStateMessage(bool isPaused) {
+            return libjson::serialize(makeEvent(EVENT_CASTING_STATE, GLOBAL_KEYBOARD_ID, libjson::json_value::object{{key(FIELD_PAUSED), {.data = isPaused}}}));
         }
     }
 
+    // Capture starts paused and pauses on disconnect, so only an explicit client request enables it.
     CHyprcast::CHyprcast() :
-        m_socket([this] { requestRegistrySnapshot(); }, [this](bool enabled) { setPause(!enabled); }, [this] { m_paused = true; }), m_keyboardRegistry(makeRegistryCallbacks()),
+        m_server([this] { requestRegistrySnapshot(); }, [this](bool enabled) { setPause(!enabled); }, [this] { m_paused = true; }), m_keyboardRegistry(makeRegistryCallbacks()),
         m_config(makePluginConfigCallbacks()) {
         m_keyboardRegistry.updateSubscriptions(m_config.getAcceptedConfig());
-    };
+    }
 
-    void CHyprcast::addKeyboard(SP<IKeyboard> keyboard) {
+    void CHyprcast::addKeyboard(const SP<IKeyboard>& keyboard) {
         if (m_shutdown) {
             return;
         }
@@ -116,14 +123,14 @@ namespace Hyprcast {
             [this] noexcept { shutdown(); });
     }
 
-    void CHyprcast::setPause(bool setPause) {
+    void CHyprcast::setPause(bool paused) {
         if (m_shutdown) {
             throw std::runtime_error("Hyprcast is stopped; reload the plugin");
         }
 
         // Always echo the authoritative state, including idempotent control requests.
-        m_paused = setPause;
-        m_socket.queueMessage(createMessage(m_paused));
+        m_paused = paused;
+        m_server.queueMessage(castingStateMessage(m_paused));
     }
 
     bool CHyprcast::isPaused() const noexcept {
@@ -131,40 +138,44 @@ namespace Hyprcast {
     }
 
     CPluginConfig::SCallbacks CHyprcast::makePluginConfigCallbacks() {
-        return {.onConfigReload =
-                    [this] {
-                        if (m_shutdown) {
-                            return;
-                        }
+        return {
+            .onConfigReload =
+                [this] {
+                    if (m_shutdown) {
+                        return;
+                    }
 
-                        m_keyboardRegistry.updateSubscriptions(m_config.getAcceptedConfig());
-                    },
-                .onException = [this]() noexcept { shutdown(); }};
+                    m_keyboardRegistry.updateSubscriptions(m_config.getAcceptedConfig());
+                },
+            .onException = [this] noexcept { shutdown(); },
+        };
     }
 
     void CHyprcast::requestRegistrySnapshot() {
-        m_socket.queueMessage(createMessage(m_paused));
+        m_server.queueMessage(castingStateMessage(m_paused));
 
         auto registrySnapshot = m_keyboardRegistry.getRegistrySnapshot();
 
         for (auto& keyboardSnapshot : registrySnapshot) {
-            m_socket.queueMessage(createMessage(std::move(keyboardSnapshot)));
+            m_server.queueMessage(subscribeMessage(std::move(keyboardSnapshot)));
         }
     }
 
     CKeyboardRegistry::SCallbacks CHyprcast::makeRegistryCallbacks() {
-        return {.onException   = [this] noexcept { m_socket.disconnectClient(); },
-                .onSubscribe   = [this](SKeyboardSnapshot keyboardSnapshot) { m_socket.queueMessage(createMessage(std::move(keyboardSnapshot))); },
-                .onUnsubscribe = [this](KeyboardId id) { m_socket.queueMessage(createMessage(id)); },
-                .onKeyEvent =
-                    [this](KeyboardId id, SKeyEvent keyEvent) {
-                        if (!m_paused) {
-                            m_socket.queueMessage(createMessage(id, keyEvent));
-                        }
-                    },
-                .onModifiersEvent  = [this](KeyboardId id, SModifiers modifiers) { m_socket.queueMessage(createMessage(id, modifiers)); },
-                .onKeymapEvent     = [this](KeyboardId id, Keymap keymap) { m_socket.queueMessage(createMessage(id, std::move(keymap))); },
-                .onRepeatInfoEvent = [this](KeyboardId id, SRepeatInfo repeatInfo) { m_socket.queueMessage(createMessage(id, repeatInfo)); }};
+        return {
+            .onException   = [this] noexcept { m_server.disconnectClient(); },
+            .onSubscribe   = [this](SKeyboardSnapshot keyboardSnapshot) { m_server.queueMessage(subscribeMessage(std::move(keyboardSnapshot))); },
+            .onUnsubscribe = [this](KeyboardId id) { m_server.queueMessage(unsubscribeMessage(id)); },
+            .onKeyEvent =
+                [this](KeyboardId id, SKeyEvent keyEvent) {
+                    if (!m_paused) {
+                        m_server.queueMessage(keyMessage(id, keyEvent));
+                    }
+                },
+            .onModifiersEvent  = [this](KeyboardId id, SModifiers modifiers) { m_server.queueMessage(modifiersMessage(id, modifiers)); },
+            .onKeymapEvent     = [this](KeyboardId id, Keymap keymap) { m_server.queueMessage(keymapMessage(id, std::move(keymap))); },
+            .onRepeatInfoEvent = [this](KeyboardId id, SRepeatInfo repeatInfo) { m_server.queueMessage(repeatInfoMessage(id, repeatInfo)); },
+        };
     }
 
     void CHyprcast::shutdown() noexcept {
@@ -173,7 +184,7 @@ namespace Hyprcast {
         }
         notifyFailure("Plugin stopped after an internal failure. Unload and reload hyprcast; see Hyprland logs for details.");
         m_keyboardRegistry.shutdown();
-        m_socket.shutdown();
+        m_server.shutdown();
         m_shutdown = true;
     }
 }

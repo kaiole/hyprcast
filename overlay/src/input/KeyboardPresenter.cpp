@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace Hyprcast::Overlay {
     KeyboardPresenter::KeyboardPresenter(QObject* parent) : QObject(parent) {
@@ -13,45 +14,64 @@ namespace Hyprcast::Overlay {
         connect(&m_history, &HistoryListModel::displayTextChanged, this, &KeyboardPresenter::outputTextChanged);
     }
 
+    QStringList KeyboardPresenter::heldKeys() const {
+        QStringList labels;
+        for (const HeldKey& item : m_heldKeys) {
+            labels.push_back(item.label());
+        }
+        return labels;
+    }
+
     QVariantList KeyboardPresenter::heldKeyItems() const {
         QVariantList result;
         const auto&  symbols = m_history.presentationOptions();
-        for (const HeldKey& item : m_interpreter.heldKeyItems()) {
-            QString label = item.kind == QStringLiteral("text") ? item.text : item.identity;
-            if (item.kind == QStringLiteral("modifier")) {
-                label = symbols.modifierSymbols.value(item.identity, item.identity).toString();
-            } else if (item.kind == QStringLiteral("key")) {
-                label = symbols.keySymbols.value(item.identity, item.identity).toString();
+        for (const HeldKey& item : m_heldKeys) {
+            // QML sees the kind as a string; these names are part of the theme API.
+            QString kind;
+            QString label;
+            switch (item.kind) {
+                case HeldKey::Kind::Modifier:
+                    kind  = QStringLiteral("modifier");
+                    label = symbols.modifierSymbols.value(item.identity, item.identity).toString();
+                    break;
+                case HeldKey::Kind::Text:
+                    kind  = QStringLiteral("text");
+                    label = item.text;
+                    break;
+                case HeldKey::Kind::Key:
+                    kind  = QStringLiteral("key");
+                    label = symbols.keySymbols.value(item.identity, item.identity).toString();
+                    break;
             }
-            result.push_back(QVariantMap{{QStringLiteral("kind"), item.kind}, {QStringLiteral("identity"), item.identity}, {QStringLiteral("label"), label}});
+            result.push_back(QVariantMap{{QStringLiteral("kind"), kind}, {QStringLiteral("identity"), item.identity}, {QStringLiteral("label"), label}});
         }
         return result;
     }
 
-    void KeyboardPresenter::processMessage(const ProtocolMessage& message, Clock::time_point now) {
-        const QStringList previousHeldKeys = m_interpreter.heldKeys();
-        QString           error;
-        const auto        actions = m_interpreter.process(message, now, &error);
-        if (!error.isEmpty()) {
-            qWarning().noquote() << QStringLiteral("hyprcast-overlay: keyboard interpretation failed: %1").arg(error);
-        }
-        for (const auto& action : actions) {
-            append(action, now);
-        }
-        if (previousHeldKeys != m_interpreter.heldKeys()) {
+    void KeyboardPresenter::refreshHeldKeys() {
+        auto held = m_interpreter.heldKeyItems();
+        if (held != m_heldKeys) {
+            m_heldKeys = std::move(held);
             emit heldKeysChanged();
         }
+    }
+
+    void KeyboardPresenter::processMessage(const ProtocolMessage& message, Clock::time_point now) {
+        if (const auto actions = m_interpreter.process(message, now); !actions) {
+            qWarning().noquote() << QStringLiteral("hyprcast-overlay: keyboard interpretation failed: %1").arg(actions.error());
+        } else {
+            for (const auto& action : *actions) {
+                append(action, now);
+            }
+        }
+        refreshHeldKeys();
         scheduleTimer(now);
     }
 
     void KeyboardPresenter::advance(Clock::time_point now) {
-        const QStringList previousHeldKeys = m_interpreter.heldKeys();
-        const auto        actions          = m_interpreter.advance(now);
-        for (const auto& action : actions) {
+        // Repeats re-emit keys that are already held, so the held set cannot change here.
+        for (const auto& action : m_interpreter.advance(now)) {
             append(action, now);
-        }
-        if (previousHeldKeys != m_interpreter.heldKeys()) {
-            emit heldKeysChanged();
         }
 
         if (m_expirationDeadline && now >= *m_expirationDeadline) {
@@ -65,11 +85,8 @@ namespace Hyprcast::Overlay {
     }
 
     void KeyboardPresenter::resetConnection() {
-        const QStringList previousHeldKeys = m_interpreter.heldKeys();
         m_interpreter.reset();
-        if (previousHeldKeys != m_interpreter.heldKeys()) {
-            emit heldKeysChanged();
-        }
+        refreshHeldKeys();
         scheduleTimer(Clock::now());
     }
 

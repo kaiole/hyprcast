@@ -8,46 +8,61 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 
 namespace Hyprcast::Overlay {
     namespace {
-        struct ContextDeleter {
-            void operator()(xkb_context* value) const noexcept {
-                if (value) {
-                    xkb_context_unref(value);
-                }
-            }
-        };
-        struct KeymapDeleter {
-            void operator()(xkb_keymap* value) const noexcept {
-                if (value) {
-                    xkb_keymap_unref(value);
-                }
-            }
-        };
-        struct StateDeleter {
-            void operator()(xkb_state* value) const noexcept {
-                if (value) {
-                    xkb_state_unref(value);
-                }
+        // Stateless deleter calling an xkbcommon unref function. unique_ptr never
+        // invokes its deleter on null, so no null check is needed here.
+        template <auto Unref>
+        struct XkbDeleter {
+            template <typename T>
+            void operator()(T* value) const noexcept {
+                Unref(value);
             }
         };
 
-        using ContextPtr = std::unique_ptr<xkb_context, ContextDeleter>;
-        using KeymapPtr  = std::unique_ptr<xkb_keymap, KeymapDeleter>;
-        using StatePtr   = std::unique_ptr<xkb_state, StateDeleter>;
+        using ContextPtr = std::unique_ptr<xkb_context, XkbDeleter<&xkb_context_unref>>;
+        using KeymapPtr  = std::unique_ptr<xkb_keymap, XkbDeleter<&xkb_keymap_unref>>;
+        using StatePtr   = std::unique_ptr<xkb_state, XkbDeleter<&xkb_state_unref>>;
 
+        // Hyprland forwards evdev keycodes; XKB keycodes are offset by 8.
+        constexpr std::uint32_t EvdevToXkbOffset = 8;
+
+        // The XKB modifiers reported on chords, in display order.
         struct ModifierDefinition {
-            const char* xkbName;
-            const char* label;
+            const char*       xkbName;
+            QLatin1StringView label;
         };
 
         constexpr std::array ModifierDefinitions{
-            ModifierDefinition{"Shift", "Shift"}, ModifierDefinition{"Control", "Ctrl"}, ModifierDefinition{"Mod1", "Alt"},
-            ModifierDefinition{"Mod4", "Super"},  ModifierDefinition{"Mod5", "AltGr"},
+            ModifierDefinition{"Shift", Modifier::Shift}, ModifierDefinition{"Control", Modifier::Ctrl}, ModifierDefinition{"Mod1", Modifier::Alt},
+            ModifierDefinition{"Mod4", Modifier::Super},  ModifierDefinition{"Mod5", Modifier::AltGr},
         };
+
+        using ModifierMasks = std::array<xkb_mod_mask_t, ModifierDefinitions.size()>;
+
+        // Identity of a key that acts as a modifier; empty for every other key.
+        QLatin1StringView modifierLabel(xkb_keysym_t symbol) {
+            switch (symbol) {
+                case XKB_KEY_Shift_L:
+                case XKB_KEY_Shift_R: return Modifier::Shift;
+                case XKB_KEY_Control_L:
+                case XKB_KEY_Control_R: return Modifier::Ctrl;
+                case XKB_KEY_Alt_L:
+                case XKB_KEY_Alt_R: return Modifier::Alt;
+                case XKB_KEY_Super_L:
+                case XKB_KEY_Super_R: return Modifier::Super;
+                case XKB_KEY_ISO_Level3_Shift: return Modifier::AltGr;
+                case XKB_KEY_Meta_L:
+                case XKB_KEY_Meta_R: return Modifier::Meta;
+                case XKB_KEY_Hyper_L:
+                case XKB_KEY_Hyper_R: return Modifier::Hyper;
+                default: return {};
+            }
+        }
 
         bool isControlText(const QString& text) {
             for (const QChar character : text) {
@@ -58,6 +73,7 @@ namespace Hyprcast::Overlay {
             return false;
         }
 
+        // Label of a non-modifier key; modifier keys are named by modifierLabel().
         QString keyLabel(xkb_keysym_t symbol) {
             switch (symbol) {
                 case XKB_KEY_Return: return QStringLiteral("Enter");
@@ -80,15 +96,6 @@ namespace Hyprcast::Overlay {
                 case XKB_KEY_Print: return QStringLiteral("Print Screen");
                 case XKB_KEY_Pause: return QStringLiteral("Pause");
                 case XKB_KEY_Menu: return QStringLiteral("Menu");
-                case XKB_KEY_Shift_L:
-                case XKB_KEY_Shift_R: return QStringLiteral("Shift");
-                case XKB_KEY_Control_L:
-                case XKB_KEY_Control_R: return QStringLiteral("Ctrl");
-                case XKB_KEY_Alt_L:
-                case XKB_KEY_Alt_R: return QStringLiteral("Alt");
-                case XKB_KEY_Super_L:
-                case XKB_KEY_Super_R: return QStringLiteral("Super");
-                case XKB_KEY_ISO_Level3_Shift: return QStringLiteral("AltGr");
                 default: break;
             }
 
@@ -147,16 +154,11 @@ namespace Hyprcast::Overlay {
         };
 
         struct Keyboard {
-            std::uint32_t                       id = 0;
-            QString                             name;
-            std::uint32_t                       depressed   = 0;
-            std::uint32_t                       latched     = 0;
-            std::uint32_t                       locked      = 0;
-            std::uint32_t                       group       = 0;
-            std::uint32_t                       repeatRate  = 0;
-            std::uint32_t                       repeatDelay = 0;
+            SModifiers                          modifiers;
+            SRepeatInfo                         repeatInfo;
             KeymapPtr                           keymap;
             StatePtr                            state;
+            ModifierMasks                       modifierMasks{}; // Per ModifierDefinitions entry, for `keymap`.
             std::map<std::uint32_t, PressedKey> pressed;
         };
 
@@ -170,49 +172,41 @@ namespace Hyprcast::Overlay {
                 return;
             }
 
-            const auto layoutCount = xkb_keymap_num_layouts(keyboard.keymap.get());
-            const auto layout      = layoutCount > 0 ? keyboard.group % layoutCount : 0;
-            xkb_state_update_mask(keyboard.state.get(), keyboard.depressed, keyboard.latched, keyboard.locked, 0, 0, layout);
+            const auto  layoutCount = xkb_keymap_num_layouts(keyboard.keymap.get());
+            const auto& mods        = keyboard.modifiers;
+            const auto  layout      = layoutCount > 0 ? mods.group % layoutCount : 0;
+            xkb_state_update_mask(keyboard.state.get(), mods.depressed, mods.latched, mods.locked, 0, 0, layout);
         }
 
-        static bool installKeymap(xkb_context* context, Keyboard& keyboard, const QString& text, QString* error) {
+        static std::expected<void, QString> installKeymap(xkb_context* context, Keyboard& keyboard, const QString& text) {
             keyboard.pressed.clear();
             keyboard.state.reset();
             keyboard.keymap.reset();
 
             if (!context) {
-                if (error) {
-                    *error = QStringLiteral("cannot create XKB context");
-                }
-                return false;
+                return std::unexpected(QStringLiteral("cannot create XKB context"));
             }
             if (text.contains(QChar::Null)) {
-                if (error) {
-                    *error = QStringLiteral("keymap contains a NUL character");
-                }
-                return false;
+                return std::unexpected(QStringLiteral("keymap contains a NUL character"));
             }
 
             const QByteArray utf8 = text.toUtf8();
             keyboard.keymap.reset(xkb_keymap_new_from_string(context, utf8.constData(), XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS));
             if (!keyboard.keymap) {
-                if (error) {
-                    *error = QStringLiteral("XKB rejected the keyboard keymap");
-                }
-                return false;
+                return std::unexpected(QStringLiteral("XKB rejected the keyboard keymap"));
             }
 
             keyboard.state.reset(xkb_state_new(keyboard.keymap.get()));
             if (!keyboard.state) {
                 keyboard.keymap.reset();
-                if (error) {
-                    *error = QStringLiteral("cannot create XKB state for the keyboard keymap");
-                }
-                return false;
+                return std::unexpected(QStringLiteral("cannot create XKB state for the keyboard keymap"));
             }
 
+            for (std::size_t i = 0; i < ModifierDefinitions.size(); ++i) {
+                keyboard.modifierMasks[i] = modifierMask(keyboard.keymap.get(), ModifierDefinitions[i].xkbName);
+            }
             applyMask(keyboard);
-            return true;
+            return {};
         }
 
         static KeyboardInterpreter::Clock::duration repeatInterval(std::uint32_t rate) {
@@ -224,13 +218,13 @@ namespace Hyprcast::Overlay {
         }
 
         static void configureRepeat(Keyboard& keyboard, PressedKey& key, TimePoint now, bool enabled) {
-            if (!enabled || !key.repeatable || keyboard.repeatRate == 0 || !keyboard.state) {
+            if (!enabled || !key.repeatable || keyboard.repeatInfo.rate == 0 || !keyboard.state) {
                 key.repeatDeadline.reset();
                 key.repeatInterval = KeyboardInterpreter::Clock::duration::zero();
                 return;
             }
-            key.repeatInterval = repeatInterval(keyboard.repeatRate);
-            key.repeatDeadline = now + std::chrono::milliseconds(keyboard.repeatDelay);
+            key.repeatInterval = repeatInterval(keyboard.repeatInfo.rate);
+            key.repeatDeadline = now + std::chrono::milliseconds(keyboard.repeatInfo.delay);
         }
 
         static xkb_mod_mask_t modifierMask(xkb_keymap* keymap, const char* name) {
@@ -241,41 +235,24 @@ namespace Hyprcast::Overlay {
             return static_cast<xkb_mod_mask_t>(xkb_mod_mask_t{1} << index);
         }
 
-        static QStringList activeModifiers(const Keyboard& keyboard, xkb_keycode_t key, bool includeConsumed) {
-            QStringList result;
-            if (!keyboard.state || !keyboard.keymap) {
-                return result;
-            }
+        struct ActiveModifiers {
+            QStringList all;
+            bool        anyUnconsumed = false; // A modifier the key's translation did not use up.
+        };
 
-            const auto effective = xkb_state_serialize_mods(keyboard.state.get(), XKB_STATE_MODS_EFFECTIVE);
-            const auto consumed  = xkb_state_key_get_consumed_mods2(keyboard.state.get(), key, XKB_CONSUMED_MODE_XKB);
-            for (const auto& definition : ModifierDefinitions) {
-                const auto mask = modifierMask(keyboard.keymap.get(), definition.xkbName);
-                if (mask == 0 || (effective & mask) == 0 || (!includeConsumed && (consumed & mask) != 0)) {
+        static ActiveModifiers activeModifiers(const Keyboard& keyboard, xkb_keycode_t key) {
+            ActiveModifiers result;
+            const auto      effective = xkb_state_serialize_mods(keyboard.state.get(), XKB_STATE_MODS_EFFECTIVE);
+            const auto      consumed  = xkb_state_key_get_consumed_mods2(keyboard.state.get(), key, XKB_CONSUMED_MODE_XKB);
+            for (std::size_t i = 0; i < ModifierDefinitions.size(); ++i) {
+                const auto mask = keyboard.modifierMasks[i];
+                if ((effective & mask) == 0) {
                     continue;
                 }
-                result.push_back(QString::fromLatin1(definition.label));
+                result.all.push_back(ModifierDefinitions[i].label);
+                result.anyUnconsumed = result.anyUnconsumed || (consumed & mask) == 0;
             }
             return result;
-        }
-
-        static QString modifierLabel(xkb_keysym_t symbol) {
-            switch (symbol) {
-                case XKB_KEY_Shift_L:
-                case XKB_KEY_Shift_R: return QStringLiteral("Shift");
-                case XKB_KEY_Control_L:
-                case XKB_KEY_Control_R: return QStringLiteral("Ctrl");
-                case XKB_KEY_Alt_L:
-                case XKB_KEY_Alt_R: return QStringLiteral("Alt");
-                case XKB_KEY_Super_L:
-                case XKB_KEY_Super_R: return QStringLiteral("Super");
-                case XKB_KEY_ISO_Level3_Shift: return QStringLiteral("AltGr");
-                case XKB_KEY_Meta_L:
-                case XKB_KEY_Meta_R: return QStringLiteral("Meta");
-                case XKB_KEY_Hyper_L:
-                case XKB_KEY_Hyper_R: return QStringLiteral("Hyper");
-                default: return {};
-            }
         }
 
         static QString textForKey(xkb_state* state, xkb_keycode_t key) {
@@ -284,10 +261,7 @@ namespace Hyprcast::Overlay {
         }
 
         static void applyAuthoritativeModifiers(Keyboard& keyboard, const ModifiersMessage& event) {
-            keyboard.depressed = event.depressed;
-            keyboard.latched   = event.latched;
-            keyboard.locked    = event.locked;
-            keyboard.group     = event.group;
+            keyboard.modifiers = event.modifiers;
             applyMask(keyboard);
         }
 
@@ -299,7 +273,7 @@ namespace Hyprcast::Overlay {
             }
         }
 
-        std::vector<InterpretedAction> onKey(const KeyMessage& event, TimePoint now, QString* error) {
+        std::expected<std::vector<InterpretedAction>, QString> onKey(const KeyMessage& event, TimePoint now) {
             std::vector<InterpretedAction> actions;
             if (paused) {
                 return actions;
@@ -313,19 +287,13 @@ namespace Hyprcast::Overlay {
             if (!keyboard.state || !keyboard.keymap) {
                 return actions;
             }
-            if (event.keycode > std::numeric_limits<xkb_keycode_t>::max() - 8) {
-                if (error) {
-                    *error = QStringLiteral("keycode overflows the XKB evdev-to-keycode offset");
-                }
-                return actions;
+            if (event.keycode > std::numeric_limits<xkb_keycode_t>::max() - EvdevToXkbOffset) {
+                return std::unexpected(QStringLiteral("keycode overflows the XKB evdev-to-keycode offset"));
             }
 
-            const auto xkbKey = static_cast<xkb_keycode_t>(event.keycode + 8);
+            const xkb_keycode_t xkbKey = event.keycode + EvdevToXkbOffset;
             if (xkbKey < xkb_keymap_min_keycode(keyboard.keymap.get()) || xkbKey > xkb_keymap_max_keycode(keyboard.keymap.get())) {
-                if (error) {
-                    *error = QStringLiteral("keycode %1 is outside the active XKB keymap").arg(event.keycode);
-                }
-                return actions;
+                return std::unexpected(QStringLiteral("keycode %1 is outside the active XKB keymap").arg(event.keycode));
             }
 
             if (event.pressed) {
@@ -333,14 +301,13 @@ namespace Hyprcast::Overlay {
                     return actions;
                 }
 
-                // Hyprland forwards the evdev keycode; XKB keycodes are evdev + 8.
                 // Apply the key locally, then reconcile with the compositor's authoritative
                 // modifier masks when its following modifiers event arrives.
                 xkb_state_update_key(keyboard.state.get(), xkbKey, XKB_KEY_DOWN);
-                const auto symbol = xkb_state_key_get_one_sym(keyboard.state.get(), xkbKey);
-                const auto mod    = modifierLabel(symbol);
+                const auto    symbol = xkb_state_key_get_one_sym(keyboard.state.get(), xkbKey);
+                const QString mod    = modifierLabel(symbol);
 
-                PressedKey pressed;
+                PressedKey    pressed;
                 pressed.action.keyboardId  = event.keyboardId;
                 pressed.action.keycode     = event.keycode;
                 pressed.action.eventTimeMs = event.timeMs;
@@ -352,31 +319,25 @@ namespace Hyprcast::Overlay {
                     pressed.action.kind   = InterpretedActionKind::Key;
                     pressed.action.key    = mod;
                 } else {
-                    for (auto& [heldKeycode, held] : keyboard.pressed) {
-                        Q_UNUSED(heldKeycode);
+                    for (auto& held : keyboard.pressed | std::views::values) {
                         if (held.modifier) {
                             held.used = true;
                         }
                     }
-                    const auto    allModifiers   = activeModifiers(keyboard, xkbKey, true);
-                    const auto    unconsumedMods = activeModifiers(keyboard, xkbKey, false);
-                    const QString key            = keyLabel(symbol);
-                    const QString text           = textForKey(keyboard.state.get(), xkbKey);
-                    pressed.action.modifiers     = allModifiers;
-                    if (!text.isEmpty() && unconsumedMods.isEmpty()) {
-                        pressed.action.kind = InterpretedActionKind::Text;
-                        pressed.action.text = text;
-                    } else if (!allModifiers.isEmpty()) {
-                        pressed.action.kind = InterpretedActionKind::Chord;
-                        pressed.action.key  = key;
-                    } else if (!text.isEmpty()) {
+                    // Text wins when every active modifier went into producing it (Shift+a is
+                    // "A"); otherwise active modifiers make a chord (Ctrl+c), and a bare key
+                    // falls back to its text or its name.
+                    auto          modifiers = activeModifiers(keyboard, xkbKey);
+                    const QString text      = textForKey(keyboard.state.get(), xkbKey);
+                    if (!text.isEmpty() && !modifiers.anyUnconsumed) {
                         pressed.action.kind = InterpretedActionKind::Text;
                         pressed.action.text = text;
                     } else {
-                        pressed.action.kind = InterpretedActionKind::Key;
-                        pressed.action.key  = key;
+                        pressed.action.kind = modifiers.all.isEmpty() ? InterpretedActionKind::Key : InterpretedActionKind::Chord;
+                        pressed.action.key  = keyLabel(symbol);
                     }
-                    pressed.repeatable = xkb_keymap_key_repeats(keyboard.keymap.get(), xkbKey) != 0;
+                    pressed.action.modifiers = std::move(modifiers.all);
+                    pressed.repeatable       = xkb_keymap_key_repeats(keyboard.keymap.get(), xkbKey) != 0;
                     configureRepeat(keyboard, pressed, now, repeatsEnabled);
                     actions.push_back(pressed.action);
                 }
@@ -406,10 +367,8 @@ namespace Hyprcast::Overlay {
         std::vector<InterpretedAction> advance(TimePoint now) {
             std::vector<InterpretedAction> actions;
             constexpr int                  MaxCatchUpRepeats = 32;
-            for (auto& [keyboardId, keyboard] : keyboards) {
-                Q_UNUSED(keyboardId);
-                for (auto& [keycode, key] : keyboard.pressed) {
-                    Q_UNUSED(keycode);
+            for (auto& keyboard : keyboards | std::views::values) {
+                for (auto& key : keyboard.pressed | std::views::values) {
                     if (!key.repeatDeadline || now < *key.repeatDeadline) {
                         continue;
                     }
@@ -435,10 +394,8 @@ namespace Hyprcast::Overlay {
 
         TimePoint nextRepeatDeadline() const noexcept {
             auto next = TimePoint::max();
-            for (const auto& [keyboardId, keyboard] : keyboards) {
-                Q_UNUSED(keyboardId);
-                for (const auto& [keycode, key] : keyboard.pressed) {
-                    Q_UNUSED(keycode);
+            for (const auto& keyboard : keyboards | std::views::values) {
+                for (const auto& key : keyboard.pressed | std::views::values) {
                     if (key.repeatDeadline && *key.repeatDeadline < next) {
                         next = *key.repeatDeadline;
                     }
@@ -447,40 +404,16 @@ namespace Hyprcast::Overlay {
             return next;
         }
 
-        QString heldModifiers() const {
-            QStringList labels;
-            for (const auto& [keyboardId, keyboard] : keyboards) {
-                Q_UNUSED(keyboardId);
-                for (const auto& [keycode, key] : keyboard.pressed) {
-                    Q_UNUSED(keycode);
-                    if (key.modifier && !labels.contains(key.modifierLabel)) {
-                        labels.push_back(key.modifierLabel);
-                    }
-                }
-            }
-            return labels.join(QStringLiteral(" + "));
-        }
-
-        QStringList heldKeys() const {
-            QStringList labels;
-            for (const HeldKey& item : heldKeyItems()) {
-                labels.push_back(item.kind == QStringLiteral("text") ? item.text : item.identity);
-            }
-            return labels;
-        }
-
         std::vector<HeldKey> heldKeyItems() const {
             std::vector<HeldKey> items;
-            for (const auto& [keyboardId, keyboard] : keyboards) {
-                Q_UNUSED(keyboardId);
-                for (const auto& [keycode, key] : keyboard.pressed) {
-                    Q_UNUSED(keycode);
+            for (const auto& keyboard : keyboards | std::views::values) {
+                for (const auto& key : keyboard.pressed | std::views::values) {
                     if (key.modifier) {
-                        items.push_back({QStringLiteral("modifier"), key.modifierLabel, {}});
+                        items.push_back({.kind = HeldKey::Kind::Modifier, .identity = key.modifierLabel});
                     } else if (key.action.kind == InterpretedActionKind::Text) {
-                        items.push_back({QStringLiteral("text"), {}, key.action.text});
+                        items.push_back({.kind = HeldKey::Kind::Text, .text = key.action.text});
                     } else if (!key.action.key.isEmpty()) {
-                        items.push_back({QStringLiteral("key"), key.action.key, {}});
+                        items.push_back({.kind = HeldKey::Kind::Key, .identity = key.action.key});
                     }
                 }
             }
@@ -489,51 +422,36 @@ namespace Hyprcast::Overlay {
     };
 
     KeyboardInterpreter::KeyboardInterpreter() : m_impl(std::make_unique<Impl>()) {}
-    KeyboardInterpreter::~KeyboardInterpreter()                                                   = default;
-    KeyboardInterpreter::KeyboardInterpreter(KeyboardInterpreter&&) noexcept                      = default;
-    KeyboardInterpreter&           KeyboardInterpreter::operator=(KeyboardInterpreter&&) noexcept = default;
+    KeyboardInterpreter::~KeyboardInterpreter() = default;
 
-    std::vector<InterpretedAction> KeyboardInterpreter::process(const ProtocolMessage& message, Clock::time_point now, QString* error) {
-        if (error) {
-            error->clear();
-        }
-        if (!m_impl || !m_impl->context) {
-            if (error) {
-                *error = QStringLiteral("cannot initialize XKB context");
-            }
-            return {};
+    std::expected<std::vector<InterpretedAction>, QString> KeyboardInterpreter::process(const ProtocolMessage& message, Clock::time_point now) {
+        using Result = std::expected<std::vector<InterpretedAction>, QString>;
+        if (!m_impl->context) {
+            return std::unexpected(QStringLiteral("cannot initialize XKB context"));
         }
 
         return std::visit(
-            [this, now, error](const auto& event) -> std::vector<InterpretedAction> {
+            [this, now](const auto& event) -> Result {
                 using T = std::decay_t<decltype(event)>;
                 if constexpr (std::is_same_v<T, CastingStateMessage>) {
                     m_impl->paused = event.paused;
                     if (event.paused) {
-                        for (auto& [id, keyboard] : m_impl->keyboards) {
-                            Q_UNUSED(id);
+                        for (auto& keyboard : m_impl->keyboards | std::views::values) {
                             m_impl->resetPressed(keyboard);
                         }
                     }
                 } else if constexpr (std::is_same_v<T, KeyboardSnapshotMessage>) {
+                    // Snapshots carry no pressed keys; keys held across a reconnect are never inferred.
                     m_impl->keyboards.erase(event.id);
-                    Impl::Keyboard keyboard;
-                    keyboard.id          = event.id;
-                    keyboard.name        = event.name;
-                    keyboard.depressed   = event.depressed;
-                    keyboard.latched     = event.latched;
-                    keyboard.locked      = event.locked;
-                    keyboard.group       = event.group;
-                    keyboard.repeatRate  = event.repeatRate;
-                    keyboard.repeatDelay = event.repeatDelay;
-                    if (!Impl::installKeymap(m_impl->context.get(), keyboard, event.keymap, error)) {
-                        return {};
+                    Impl::Keyboard keyboard{.modifiers = event.modifiers, .repeatInfo = event.repeatInfo};
+                    if (auto installed = Impl::installKeymap(m_impl->context.get(), keyboard, event.keymap); !installed) {
+                        return std::unexpected(installed.error());
                     }
                     m_impl->keyboards.insert_or_assign(event.id, std::move(keyboard));
                 } else if constexpr (std::is_same_v<T, UnsubscribeKeyboardMessage>) {
                     m_impl->keyboards.erase(event.id);
                 } else if constexpr (std::is_same_v<T, KeyMessage>) {
-                    return m_impl->onKey(event, now, error);
+                    return m_impl->onKey(event, now);
                 } else if constexpr (std::is_same_v<T, ModifiersMessage>) {
                     const auto keyboard = m_impl->keyboards.find(event.keyboardId);
                     if (keyboard != m_impl->keyboards.end()) {
@@ -542,18 +460,20 @@ namespace Hyprcast::Overlay {
                 } else if constexpr (std::is_same_v<T, KeymapMessage>) {
                     const auto keyboard = m_impl->keyboards.find(event.keyboardId);
                     if (keyboard != m_impl->keyboards.end()) {
-                        Impl::installKeymap(m_impl->context.get(), keyboard->second, event.keymap, error);
+                        if (auto installed = Impl::installKeymap(m_impl->context.get(), keyboard->second, event.keymap); !installed) {
+                            return std::unexpected(installed.error());
+                        }
                     }
                 } else if constexpr (std::is_same_v<T, RepeatInfoMessage>) {
                     const auto keyboard = m_impl->keyboards.find(event.keyboardId);
                     if (keyboard != m_impl->keyboards.end()) {
-                        keyboard->second.repeatRate  = event.rate;
-                        keyboard->second.repeatDelay = event.delay;
-                        for (auto& [keycode, key] : keyboard->second.pressed) {
-                            Q_UNUSED(keycode);
+                        keyboard->second.repeatInfo = event.repeatInfo;
+                        for (auto& key : keyboard->second.pressed | std::views::values) {
                             Impl::configureRepeat(keyboard->second, key, now, m_impl->repeatsEnabled);
                         }
                     }
+                } else {
+                    static_assert(false, "unhandled ProtocolMessage alternative");
                 }
                 return {};
             },
@@ -561,43 +481,30 @@ namespace Hyprcast::Overlay {
     }
 
     std::vector<InterpretedAction> KeyboardInterpreter::advance(Clock::time_point now) {
-        return m_impl ? m_impl->advance(now) : std::vector<InterpretedAction>{};
+        return m_impl->advance(now);
     }
 
     KeyboardInterpreter::Clock::time_point KeyboardInterpreter::nextRepeatDeadline() const noexcept {
-        return m_impl ? m_impl->nextRepeatDeadline() : Clock::time_point::max();
-    }
-
-    QString KeyboardInterpreter::heldModifiers() const {
-        return m_impl ? m_impl->heldModifiers() : QString{};
-    }
-
-    QStringList KeyboardInterpreter::heldKeys() const {
-        return m_impl ? m_impl->heldKeys() : QStringList{};
+        return m_impl->nextRepeatDeadline();
     }
 
     std::vector<HeldKey> KeyboardInterpreter::heldKeyItems() const {
-        return m_impl ? m_impl->heldKeyItems() : std::vector<HeldKey>{};
+        return m_impl->heldKeyItems();
     }
 
     void KeyboardInterpreter::setRepeatsEnabled(bool enabled, Clock::time_point now) {
-        if (!m_impl || m_impl->repeatsEnabled == enabled) {
+        if (m_impl->repeatsEnabled == enabled) {
             return;
         }
         m_impl->repeatsEnabled = enabled;
-        for (auto& [keyboardId, keyboard] : m_impl->keyboards) {
-            Q_UNUSED(keyboardId);
-            for (auto& [keycode, key] : keyboard.pressed) {
-                Q_UNUSED(keycode);
+        for (auto& keyboard : m_impl->keyboards | std::views::values) {
+            for (auto& key : keyboard.pressed | std::views::values) {
                 Impl::configureRepeat(keyboard, key, now, enabled);
             }
         }
     }
 
     void KeyboardInterpreter::reset() noexcept {
-        if (!m_impl) {
-            return;
-        }
         m_impl->keyboards.clear();
         m_impl->paused = false;
     }

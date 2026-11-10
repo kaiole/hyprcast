@@ -13,19 +13,14 @@
 #include "hyprcast/session/session.hpp"
 #include "keyboard_info.hpp"
 
-#include <hyprland/src/Compositor.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/helpers/memory/Memory.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
-#include <wayland-server-core.h>
 #include <wayland-server-protocol.h>
-#include <xkbcommon/xkbcommon.h>
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdlib>
 #include <memory>
-#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -50,27 +45,6 @@ to_hyprcast_type(const IKeyboard::SModifiersEvent& event) noexcept {
     };
 }
 
-// Stateless, so the unique_ptr stays pointer-sized (a function-pointer deleter
-// would not).
-struct free_deleter {
-    void operator()(char* string) const noexcept {
-        // libxkbcommon allocates this with malloc.
-        // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
-        std::free(string);
-    }
-};
-
-keymap_text to_hyprcast_type(const IKeyboard::SKeymapEvent& event) {
-    const std::unique_ptr<char, free_deleter> keymap_string {
-        ::xkb_keymap_get_as_string(event.keymap, XKB_KEYMAP_FORMAT_TEXT_V1)
-    };
-    if (!keymap_string) {
-        throw std::runtime_error("Cannot serialize XKB keymap");
-    }
-
-    return keymap_string.get();
-}
-
 // Hyprland stores these as int; clamp so a bogus negative value cannot wrap.
 repeat_info to_hyprcast_type(int repeat_rate, int repeat_delay) noexcept {
     return {
@@ -92,9 +66,8 @@ keyboard_snapshot get_keyboard_snapshot(const IKeyboard& keyboard,
                 .locked = keyboard.m_modifiersState.locked,
                 .group = keyboard.m_modifiersState.group,
             },
-        // Keep subscription snapshots consistent with incremental keymap events
-        // and interoperable with Wayland clients: both use libxkbcommon text
-        // V1.
+        // The text Hyprland keeps for Wayland clients, in libxkbcommon's
+        // text format V1. sync_keymap() reports changes from the same string.
         .keymap = keyboard.m_xkbKeymapV1String,
         .repeat_info =
             to_hyprcast_type(keyboard.m_repeatRate, keyboard.m_repeatDelay),
@@ -110,9 +83,10 @@ keyboard_registry::keyboard_registry(log_sink& log, session& events)
         add_keyboard(keyboard);
     }
 
-    // In Lua config reloads, config.reloaded fires before the deferred keyboard
-    // refresh. This notification fires after applyConfigToKeyboard sets the
-    // keymap.
+    // Hyprland sends this after every change to a keyboard's keymap: when it
+    // applies the config to the keyboard, which on a Lua config reload is
+    // after config.reloaded, and when a virtual keyboard sets its own keymap.
+    // It also sends it when only the active layout changed.
     layout_listener_ = Event::bus()->m_events.input.keyboard.layout.listen(
         [this](SP<IKeyboard> keyboard, const std::string&) {
             run_guarded(
@@ -128,18 +102,18 @@ void keyboard_registry::add_keyboard(const SP<IKeyboard>& keyboard) {
     info->id = next_id_++;
     info->name = keyboard->m_hlName;
 
+    // By id and not by record: remove_keyboard() destroys the record, and
+    // this listener with it, while the listener is running. hyprutils holds
+    // on to a listener for the length of the emission that calls it, which
+    // tests/signal_contract_test.cpp pins.
     info->destroy_listener = keyboard->m_events.destroy.listen(
-        [this, record = info.get()] { schedule_removal(*record); });
+        [this, id = info->id] { remove_keyboard(id); });
 
     keyboard_registry_.push_back(std::move(info));
 }
 
 void keyboard_registry::update_subscriptions(const config& accepted_config) {
     for (const auto& info : keyboard_registry_) {
-        if (info->pending_removal) {
-            continue;
-        }
-
         const auto it =
             std::ranges::find(accepted_config.filtered_keyboards, info->name);
         if ((accepted_config.filter_setting == keyboard_filter_setting::include
@@ -178,20 +152,6 @@ void keyboard_registry::update_subscriptions(const config& accepted_config) {
                     [this, id, &event] {
                         session_->on_modifiers_event(id,
                                                      to_hyprcast_type(event));
-                    });
-            });
-
-        info->keymap_listener = keyboard->m_keyboardEvents.keymap.listen(
-            [this, id, info = info.get()](
-                const IKeyboard::SKeymapEvent& event) {
-                run_guarded(
-                    "Cannot process keymap update; disconnecting client",
-                    [this, id, info, &event] {
-                        auto keymap = to_hyprcast_type(event);
-                        // The session may ask for a snapshot first, which
-                        // records the keymap of that moment.
-                        session_->on_keymap_event(id, keymap);
-                        info->last_sent_keymap = std::move(keymap);
                     });
             });
 
@@ -256,12 +216,10 @@ registry_snapshot keyboard_registry::get_registry_snapshot() {
 
 void keyboard_registry::shutdown() noexcept {
     layout_listener_.reset();
-    wl_idle_keyboard_removal_.reset();
 
     for (auto& info : keyboard_registry_) {
         info->key_event_listener.reset();
         info->modifiers_listener.reset();
-        info->keymap_listener.reset();
         info->repeat_info_listener.reset();
         info->destroy_listener.reset();
 
@@ -292,37 +250,19 @@ void keyboard_registry::sync_keymap(const SP<IKeyboard>& keyboard) {
     info.last_sent_keymap = active_keymap;
 }
 
-void keyboard_registry::schedule_removal(keyboard_info& info) noexcept {
-    info.pending_removal = true;
-    unsubscribe_listeners(info);
-
-    if (wl_idle_keyboard_removal_) {
+// Hyprland can announce the end of one keyboard twice, from the device and
+// again from the keyboard's destructor; the second time finds nothing.
+void keyboard_registry::remove_keyboard(keyboard_id id) noexcept {
+    const auto it =
+        std::ranges::find(keyboard_registry_, id, [](const auto& info) {
+            return info->id;
+        });
+    if (it == keyboard_registry_.end()) {
         return;
     }
 
-    // If scheduling fails, retain the inactive records and retry on the next
-    // schedule_removal() call.
-    wl_idle_keyboard_removal_.reset(::wl_event_loop_add_idle(
-        g_pCompositor->m_wlEventLoop,
-        [](void* data) {
-            auto* self = static_cast<keyboard_registry*>(data);
-
-            // Wayland removes this source after the callback returns; release
-            // ownership to avoid double removal.
-            [[maybe_unused]] auto* obj =
-                self->wl_idle_keyboard_removal_.release();
-
-            std::erase_if(self->keyboard_registry_, [](const auto& record) {
-                return record->pending_removal;
-            });
-        },
-        this));
-    if (!wl_idle_keyboard_removal_) {
-        log_message(*log_,
-                    log_level::warning,
-                    "Cannot schedule keyboard cleanup; retaining inactive "
-                    "records until next removal");
-    }
+    unsubscribe_listeners(**it);
+    keyboard_registry_.erase(it);
 }
 
 void keyboard_registry::unsubscribe_listeners(keyboard_info& info) noexcept {
@@ -332,7 +272,6 @@ void keyboard_registry::unsubscribe_listeners(keyboard_info& info) noexcept {
 
     info.key_event_listener.reset();
     info.modifiers_listener.reset();
-    info.keymap_listener.reset();
     info.repeat_info_listener.reset();
 
     info.subscribed = false;

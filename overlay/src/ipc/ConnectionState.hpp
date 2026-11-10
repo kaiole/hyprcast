@@ -7,7 +7,7 @@
 #include <expected>
 #include <optional>
 
-namespace Hyprcast::Overlay {
+namespace hyprcast::overlay {
 
 // Connection-scoped view of the plugin's state, validated message by message.
 // It tracks only what validation needs; the keyboards themselves live in the
@@ -30,8 +30,8 @@ public:
 
 private:
     std::optional<bool> m_paused;
-    QSet<KeyboardId>
+    QSet<keyboard_id>
         m_keyboards; // Subscribed keyboards; never contains the reserved id 0.
 };
 
-} // namespace Hyprcast::Overlay
+} // namespace hyprcast::overlay

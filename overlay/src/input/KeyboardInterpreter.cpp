@@ -2,8 +2,8 @@
 
 #include "../history/InterpretedAction.hpp"
 #include "../ipc/Protocol.hpp"
-#include "hyprcast/protocol/Modifiers.hpp"
-#include "hyprcast/protocol/RepeatInfo.hpp"
+#include "hyprcast/protocol/modifier_state.hpp"
+#include "hyprcast/protocol/repeat_info.hpp"
 
 #include <QLatin1StringView>
 #include <xkbcommon/xkbcommon-keysyms.h>
@@ -27,7 +27,7 @@
 #include <variant>
 #include <vector>
 
-namespace Hyprcast::Overlay {
+namespace hyprcast::overlay {
 namespace {
 
 // Stateless deleter calling an xkbcommon unref function. unique_ptr never
@@ -179,8 +179,8 @@ struct KeyboardInterpreter::Impl {
     };
 
     struct Keyboard {
-        SModifiers modifiers {};
-        SRepeatInfo repeatInfo {};
+        modifier_state modifiers {};
+        repeat_info repeatInfo {};
         KeymapPtr keymap {};
         StatePtr state {};
         ModifierMasks
@@ -634,4 +634,4 @@ void KeyboardInterpreter::reset() noexcept {
     m_impl->paused = false;
 }
 
-} // namespace Hyprcast::Overlay
+} // namespace hyprcast::overlay

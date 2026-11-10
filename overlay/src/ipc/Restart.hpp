@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hyprcast/os/UniqueFd.hpp"
+#include "hyprcast/os/unique_fd.hpp"
 
 #include <QObject>
 #include <QString>
@@ -12,7 +12,7 @@
 
 class QLocalSocket;
 
-namespace Hyprcast::Overlay {
+namespace hyprcast::overlay {
 
 // steady_clock is CLOCK_MONOTONIC on Linux, so deadlines survive exec()
 // unchanged.
@@ -65,12 +65,12 @@ public:
         return m_context;
     }
     // Transfers the inherited ownership lock to the new OverlayInstance.
-    [[nodiscard]] CUniqueFd takeLock() noexcept { return std::move(m_lockFd); }
+    [[nodiscard]] unique_fd takeLock() noexcept { return std::move(m_lockFd); }
 
 private:
     std::optional<RestartContext> m_context;
-    CUniqueFd m_lockFd;
-    CUniqueFd m_replyFd;
+    unique_fd m_lockFd;
+    unique_fd m_replyFd;
 };
 
 // Replaces the current process image with `executable`, handing over the
@@ -108,4 +108,4 @@ private:
     Preflight m_preflight;
 };
 
-} // namespace Hyprcast::Overlay
+} // namespace hyprcast::overlay

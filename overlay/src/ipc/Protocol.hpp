@@ -1,8 +1,8 @@
 #pragma once
 
-#include "hyprcast/protocol/KeyboardId.hpp"
-#include "hyprcast/protocol/Modifiers.hpp"
-#include "hyprcast/protocol/RepeatInfo.hpp"
+#include "hyprcast/protocol/keyboard_id.hpp"
+#include "hyprcast/protocol/modifier_state.hpp"
+#include "hyprcast/protocol/repeat_info.hpp"
 
 #include <QByteArray>
 #include <QString>
@@ -10,44 +10,44 @@
 #include <expected>
 #include <variant>
 
-namespace Hyprcast::Overlay {
+namespace hyprcast::overlay {
 
 struct CastingStateMessage {
     bool paused = false;
 };
 
 struct KeyboardSnapshotMessage {
-    KeyboardId id = 0;
+    keyboard_id id = 0;
     QString name {};
-    SModifiers modifiers {};
+    modifier_state modifiers {};
     QString keymap {};
-    SRepeatInfo repeatInfo {};
+    repeat_info repeatInfo {};
 };
 
 struct UnsubscribeKeyboardMessage {
-    KeyboardId id = 0;
+    keyboard_id id = 0;
 };
 
 struct KeyMessage {
-    KeyboardId keyboardId = 0;
+    keyboard_id keyboardId = 0;
     std::uint32_t timeMs = 0;
     std::uint32_t keycode = 0;
     bool pressed = false;
 };
 
 struct ModifiersMessage {
-    KeyboardId keyboardId = 0;
-    SModifiers modifiers {};
+    keyboard_id keyboardId = 0;
+    modifier_state modifiers {};
 };
 
 struct KeymapMessage {
-    KeyboardId keyboardId = 0;
+    keyboard_id keyboardId = 0;
     QString keymap {};
 };
 
 struct RepeatInfoMessage {
-    KeyboardId keyboardId = 0;
-    SRepeatInfo repeatInfo {};
+    keyboard_id keyboardId = 0;
+    repeat_info repeatInfo {};
 };
 
 using ProtocolMessage = std::variant<CastingStateMessage,
@@ -62,4 +62,4 @@ using ProtocolMessage = std::variant<CastingStateMessage,
 [[nodiscard]] std::expected<ProtocolMessage, QString>
 parseMessage(const QByteArray& jsonLine);
 
-} // namespace Hyprcast::Overlay
+} // namespace hyprcast::overlay

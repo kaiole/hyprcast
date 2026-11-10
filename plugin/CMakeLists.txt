@@ -8,11 +8,22 @@ set(HYPRCAST_PLUGIN_SOURCES
     src/wayland/WlEventSource.cpp)
 
 include(FetchContent)
+
+# libjson has no releases and no package to find; the pin is a commit archive.
+# Update URL and hash together.
 FetchContent_Declare(
   libjson
-  GIT_REPOSITORY https://github.com/kaiole/libjson.git
-  GIT_TAG 013397b90735d630d89eab79c2d097bf2ec9876d)
+  URL https://github.com/kaiole/libjson/archive/013397b90735d630d89eab79c2d097bf2ec9876d.tar.gz
+  URL_HASH
+    SHA256=f2c86456ba8d0ea0b5ad94ae2c562f63532116455a208d5616149ad27be3ea36
+  SYSTEM)
+block()
+set(CMAKE_COMPILE_WARNING_AS_ERROR OFF)
+set(CMAKE_CXX_CLANG_TIDY "")
+# libjson registers its own tests with ctest when BUILD_TESTING is on.
+set(BUILD_TESTING OFF)
 FetchContent_MakeAvailable(libjson)
+endblock()
 
 find_package(PkgConfig REQUIRED)
 # Match Hyprland's supported pkg-config names, then check both version bounds.
@@ -33,15 +44,16 @@ if(HYPRCAST_LUA_VERSION VERSION_LESS "5.5" OR NOT HYPRCAST_LUA_VERSION
 endif()
 add_library(hyprcast_config STATIC src/config/Config.cpp)
 set_target_properties(hyprcast_config PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_include_directories(hyprcast_config
-                           PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_sources(
+  hyprcast_config PUBLIC FILE_SET HEADERS BASE_DIRS include FILES
+                         include/hyprcast/config/Config.hpp)
 target_link_libraries(hyprcast_config PUBLIC PkgConfig::HYPRCAST_LUA
-                      PRIVATE hyprcast_warnings)
+                      PRIVATE hyprcast::warnings)
 
 if(BUILD_TESTING)
   add_executable(configuration_tests tests/Config.cpp)
   target_link_libraries(configuration_tests PRIVATE hyprcast_config
-                                                    hyprcast_warnings)
+                                                    hyprcast::warnings)
   add_test(NAME configuration COMMAND configuration_tests)
 endif()
 pkg_check_modules(
@@ -70,7 +82,7 @@ if(EXISTS "${HYPRLAND_SOURCE_DIR}/src/version.h")
   file(REMOVE "${HYPRLAND_SOURCE_INCLUDE_ROOT}/hyprland")
   file(CREATE_LINK "${HYPRLAND_SOURCE_DIR}"
        "${HYPRLAND_SOURCE_INCLUDE_ROOT}/hyprland" SYMBOLIC)
-  target_include_directories(hyprcast BEFORE
+  target_include_directories(hyprcast SYSTEM BEFORE
                              PRIVATE "${HYPRLAND_SOURCE_INCLUDE_ROOT}")
 endif()
 
@@ -80,6 +92,16 @@ target_include_directories(
 target_link_libraries(
   hyprcast PRIVATE rt PkgConfig::HYPRLAND_DEPS hyprcast_config
                    hyprcast::common hyprcast::protocol libjson::libjson
-                   hyprcast_warnings)
+                   hyprcast::warnings)
+
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  # Hyprland's smart pointers return nullptr from operator-> when empty. Once
+  # that is inlined, GCC reports each use of a Hyprland global or keyboard it
+  # cannot prove non-null, including from inside libstdc++. A source property
+  # because it has to follow the -Wnull-dereference from hyprcast::warnings.
+  set_source_files_properties(
+    src/hyprland/PluginConfig.cpp src/hyprland/KeyboardRegistry.cpp
+    src/ipc/EventServer.cpp PROPERTIES COMPILE_OPTIONS -Wno-null-dereference)
+endif()
 
 install(TARGETS hyprcast LIBRARY DESTINATION lib)

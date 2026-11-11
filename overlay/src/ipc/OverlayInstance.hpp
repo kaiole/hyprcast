@@ -18,21 +18,18 @@ namespace hyprcast::overlay {
 class OverlayInstance final : public QObject {
     Q_OBJECT
 public:
-    enum class Command : std::uint8_t { Start, Toggle, Restart };
+    enum class Command : std::uint8_t { Start, Toggle, Restart, Quit };
     enum class Ownership : std::uint8_t {
-        Owner,     // This process is now the resident overlay.
-        Forwarded, // The command was delivered to the existing resident.
+        Owner,      // This process is now the resident overlay.
+        Forwarded,  // The command was delivered to the existing resident.
+        NotRunning, // `quit` found no resident, so there is nothing to do.
     };
 
     explicit OverlayInstance(const QString& eventSocket,
                              QObject* parent = nullptr);
 
     // Becomes the resident owner, or forwards `command` to the existing one.
-    // `inheritedLock` is the ownership lock handed over by a restarting
-    // resident.
-    [[nodiscard]] std::expected<Ownership, QString>
-    acquire(Command command, unique_fd inheritedLock = {});
-    [[nodiscard]] int lockDescriptor() const noexcept { return m_lockFd.get(); }
+    [[nodiscard]] std::expected<Ownership, QString> acquire(Command command);
 
     // Single-line wire reply: "ok\n" or "error: <message>\n".
     [[nodiscard]] static QByteArray replyLine(const QString& error);
@@ -41,10 +38,9 @@ public:
 signals:
     void toggleRequested(QLocalSocket* client);
     void restartRequested(QLocalSocket* client);
+    void quitRequested(QLocalSocket* client);
 
 private:
-    [[nodiscard]] std::expected<void, QString>
-    adoptLock(const QString& lockPath, unique_fd inheritedLock);
     [[nodiscard]] std::expected<Ownership, QString>
     forward(Command command) const;
     [[nodiscard]] std::expected<Ownership, QString> listen();

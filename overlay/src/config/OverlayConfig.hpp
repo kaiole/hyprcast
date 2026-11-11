@@ -77,7 +77,7 @@ inline constexpr Range<int> ExpireAfterMs {.minimum = 0, .maximum = 86'400'000};
 inline constexpr Range<int> FadeDurationMs {.minimum = 0, .maximum = 60'000};
 inline constexpr Range<qsizetype> RetainedUtf16CodeUnits {
     .minimum = 1,
-    .maximum = 1'048'576,
+    .maximum = 16'384,
 };
 
 } // namespace Limits
@@ -171,6 +171,13 @@ public:
     void startWatching();
     void setRuntimeValidator(RuntimeValidator validator);
     void reloadNow();
+    // The configuration on disk with the overrides applied, checked on its own
+    // and not by the runtime validator. Changes nothing.
+    [[nodiscard]] std::expected<OverlayConfig, QString> loadCandidate() const;
+    // Makes `config` the current configuration without asking the runtime
+    // validator and without configurationChanged(): for a caller that has
+    // checked it and applies it itself.
+    void adopt(OverlayConfig config);
 
     [[nodiscard]] const OverlayConfig& config() const noexcept {
         return m_config;
@@ -182,7 +189,6 @@ signals:
     void reloadRejected(const QString& reason);
 
 private:
-    [[nodiscard]] std::expected<OverlayConfig, QString> loadCandidate() const;
     [[nodiscard]] std::expected<void, QString> accept(OverlayConfig candidate);
     void refreshWatchTargets();
     void onFileSystemChange();

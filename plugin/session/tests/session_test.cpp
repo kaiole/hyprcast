@@ -290,6 +290,33 @@ TEST_F(SessionTest, DropsTheReleaseOfAKeyHeldAcrossAGap) {
                  });
 }
 
+// The press went to the client before, so the release would tell the next
+// one of a key it was never shown.
+TEST_F(SessionTest, DropsTheReleaseOfAKeyHeldWhenTheClientWasReplaced) {
+    auto first = connect();
+    send_command(first, "enable", false);
+    under_test.on_key_event(1, press_a);
+    expect_lines(first,
+                 {
+                     wire::casting_state_message(true),
+                     wire::casting_state_message(false),
+                     wire::key_message(1, press_a),
+                 });
+
+    auto second = connect();
+    send_command(second, "enable", false);
+    under_test.on_key_event(1, release_a);
+    // Anything sent above would arrive before the answer to this.
+    send_command(second, "disable", true);
+
+    expect_lines(second,
+                 {
+                     wire::casting_state_message(true),
+                     wire::casting_state_message(false),
+                     wire::casting_state_message(true),
+                 });
+}
+
 TEST_F(SessionTest, SendsKeyEventsAfterEnable) {
     auto client = connect();
     send_command(client, "enable", false);

@@ -200,7 +200,7 @@ TEST_F(OverlayLifecycle, ReconnectDoesNotEnableCaptureAgain) {
         << "reconnect does not re-enable capture";
 }
 
-TEST_F(OverlayLifecycle, UnconfirmedRequestTimesOut) {
+TEST_F(OverlayLifecycle, UnconfirmedRequestTimesOutAndDropsTheConnection) {
     connectPaused();
     ASSERT_TRUE(waitFor([&] { return ipc.hasCastingState(); }))
         << "snapshot received";
@@ -216,6 +216,11 @@ TEST_F(OverlayLifecycle, UnconfirmedRequestTimesOut) {
     EXPECT_TRUE(timeout.exitCode() == 1 && !failure.isEmpty())
         << "missing acknowledgement reported";
     EXPECT_FALSE(active) << "timeout stays hidden";
+    // The request may have reached the plugin, which pauses capture again
+    // only when its client goes away.
+    EXPECT_TRUE(waitFor([&] {
+        return peer->state() == QLocalSocket::UnconnectedState;
+    })) << "timeout drops the connection";
 }
 
 // The overlay was updated but the compositor still runs the plugin from before:

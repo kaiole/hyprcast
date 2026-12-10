@@ -1,28 +1,24 @@
 # hyprcast
 
-Shows keystrokes on screen in Hyprland. This file guides coding agents working
-in the repository; `README.md` and `docs/` are for users.
+Shows keystrokes on screen in Hyprland.
 
 ## Hard safety rules
 
-The owner's live desktop session runs on the machine this repository is
-developed on. These rules have no exceptions.
+Whoever develops this usually has Hyprland running on the same machine, with
+their desktop session in it. These rules have no exceptions.
 
 1. Never interact with the running Hyprland: no `hyprctl`, never load or reload
    a plugin, never run the built `hyprcast-overlay` against the real session.
    Anything that could open the socket runs with `XDG_RUNTIME_DIR` pointing at
    a fresh temporary directory. Tests create their own temporary directories
    and never use the real runtime directory.
-2. Never write to or delete `build/release` or `build/debug`. The running
-   compositor has `build/release/plugin/libhyprcast.so` loaded and keybinds
-   point into `build/release/overlay`. Agents build only the `dev`, `lint` and
-   `gcc` presets, into `build/dev`, `build/lint` and `build/gcc`; the
-   `release` preset is for the owner and for users.
-3. Never edit anything outside this repository, in particular not `~/dotfiles`
-   (Hyprland hot-reloads its config). Scratch files go in a temporary
-   directory, not in the repository.
-4. Never push, open pull requests or tag. Local commits only.
-5. A sanitizer-built plugin (`build/dev`) must never be loaded into a
+2. Build only the `dev`, `lint` and `gcc` presets, into `build/dev`,
+   `build/lint` and `build/gcc`. Never write to or delete `build/release`:
+   a running compositor may have its plugin loaded.
+3. Never edit anything outside this repository, in particular not the Hyprland
+   configuration, which Hyprland reloads as soon as it changes. Scratch files
+   go in a temporary directory, not in the repository.
+4. A sanitizer-built plugin (`build/dev`) must never be loaded into a
    compositor. Do not add anything that would do so.
 
 ## Components
@@ -57,25 +53,13 @@ process and keeps capture as it is.
 | `plugin/adapter/` | The module Hyprland loads and the only code that includes Hyprland headers: entry points, `setupKeyboard` hook, keyboard registry, Lua config glue, log sink, and the `keycaster` object that wires them to the session |
 | `plugin/session/` | Capture rules: the paused flag, the session-lock check, what a client is told and when |
 | `plugin/server/` | Event server: socket, lock file, the one client connection, bounded outgoing queue; RAII wrappers for the file lock and Wayland event sources |
-| `plugin/wire/` | Encodes each protocol message as one JSON line |
-| `plugin/config/` | The keyboard filter set by `hl.plugin.hyprcast.configure` |
-| `plugin/log/` | The log sink the libraries report through, and `run_guarded` |
+| `plugin/wire/`, `plugin/config/`, `plugin/log/` | The JSON line of each protocol message; the keyboard filter set by `hl.plugin.hyprcast.configure`; the log sink the libraries report through, and `run_guarded` |
 | `plugin/test_support/` | Test helpers: temporary directory, event loop, socket client, recording log |
-| `plugin/<library>/tests/` | GoogleTest tests of that library; nothing loads the plugin |
 | `plugin/adapter/tests/` | Not tests of the adapter, which cannot run without a compositor: tests of the hyprutils behaviour the adapter relies on |
 | `protocol/include/hyprcast/protocol/` | Event types, and in `wire.hpp` every string of the wire format and the protocol version |
-| `common/` | Code shared by both components; `version.hpp.in` is configured by CMake |
-| `overlay/src/main.cpp` | Command line, the resident process, window and restart |
-| `overlay/src/ipc/` | Socket client, message parsing, capture requests, and the single resident instance with the commands forwarded to it |
-| `overlay/src/input/` | xkb interpretation of key events into actions |
-| `overlay/src/history/` | The list of shown actions and its presentation model |
-| `overlay/src/config/` | `overlay.toml` parsing, validation and live reload |
-| `overlay/src/theme/` | Theme discovery, manifests and the QML runtime |
+| `overlay/src/` | `main.cpp` (command line, the resident process, window and restart) and one directory per area: `ipc`, `input`, `history`, `config`, `theme` |
 | `overlay/qml/`, `overlay/examples/themes/` | Theme host, bundled default theme, example themes |
 | `overlay/tests/` | GoogleTest tests of the overlay, one executable per area; `Support.hpp` holds their shared `main`, which keeps them away from the live session |
-| `docs/` | User documentation for configuration and themes |
-| `cmake/`, `CMakePresets.json`, `check` | Build helpers, the `dev`, `lint`, `gcc` and `release` presets, and the gate |
-| `.github/workflows/check.yml` | CI: the gate in an Arch container |
 
 Every plugin library has the same layout: `CMakeLists.txt`,
 `include/hyprcast/<library>/` and, where it has any, `src/` and `tests/`, with
@@ -86,19 +70,12 @@ and the adapter stays as thin as the Hyprland API allows. Only
 
 ## Wire protocol
 
-The plugin writes one JSON object per line. Every line has `event`; all but
-`hello` have `keyboard_id`.
-
-| `event` | Other fields | When |
-|---|---|---|
-| `hello` | `protocol_version` | First line of every connection |
-| `casting_state` | `paused` (`keyboard_id` is 0) | After the hello, and in answer to every command |
-| `subscribe_keyboard` | `name`, `keymap`, `depressed`, `latched`, `locked`, `group`, `rate`, `delay` | For every keyboard when input starts to flow, and when one appears |
-| `unsubscribe_keyboard` | | When a keyboard goes away or input stops flowing |
-| `key` | `time_ms`, `keycode`, `state` (`pressed` or `released`) | While input flows |
-| `modifiers` | `depressed`, `latched`, `locked`, `group` | While input flows |
-| `keymap` | `keymap` | While input flows |
-| `repeat_info` | `rate`, `delay` | While input flows |
+The plugin writes one JSON object per line: `hello` first, then
+`casting_state`, which it sends again in answer to every command. A keyboard
+is announced with `subscribe_keyboard` when input starts to flow or the
+keyboard appears, and withdrawn with `unsubscribe_keyboard` when input stops
+or it goes away; `key`, `modifiers`, `keymap` and `repeat_info` are sent in
+between.
 
 The overlay writes `enable` or `disable`, each on its own line. Anything else
 disconnects it.
@@ -118,8 +95,8 @@ disconnects it.
 
 The plugin sees every key pressed in the session, passwords included. The
 privacy rules decide what leaves the compositor. A change that needs one of
-the pinning tests weakened changes the rule: do not make it unless the owner
-asked for exactly that.
+the pinning tests weakened changes the rule: do not make it unless that is
+exactly what you were asked to do.
 
 Input flows only while capture is enabled and the session is not locked.
 `session_test.cpp` is `plugin/session/tests/session_test.cpp` (`SessionTest.*`)
@@ -147,7 +124,7 @@ any other input while capture is on.
 |---|---|
 | Single-threaded, both components and their tests | Lint, not a test: the root `.clang-tidy` bans thread creation (`bugprone-unsafe-functions.CustomFunctions`) and the thread headers (`portability-restrict-system-includes`). The gate has no tsan preset for that reason; lifting a ban means adding one first |
 | The plugin never blocks the compositor thread: sockets are non-blocking, a client that falls behind is queued for up to `event_server::max_queued_bytes` and then disconnected, a failed accept is retried on a timer | `server_test.cpp` (`DeliversAMessageLargerThanTheSocketBuffer`, `HoldsManySmallMessagesForASlowClient`, `DisconnectsAClientWhoseBacklogExceedsTheCap`, `LeavesTheListeningSocketAloneUntilTheRetry`); the same lint setting bans every sleep |
-| No exception reaches the compositor from a callback: what Hyprland or the event loop calls runs inside `run_guarded`, which logs and then runs a recovery that cannot throw. `PLUGIN_INIT` alone throws, which is how Hyprland is told a load failed | `plugin/log/tests/log_test.cpp` (`RunGuarded.*`, `LogSink.SwallowsBackendFailures`), `server_test.cpp` (`FailureInThe...CallbackDisconnectsTheClient`), `session_test.cpp` (`DisconnectsAClient...`). The adapter's own use of it has no test: see the manual check below |
+| No exception reaches the compositor from a callback: what Hyprland or the event loop calls runs inside `run_guarded`, which logs and then runs a recovery that cannot throw. `PLUGIN_INIT` alone throws, which is how Hyprland is told a load failed | `plugin/log/tests/log_test.cpp` (`RunGuarded.*`, `LogSink.SwallowsBackendFailures`), `server_test.cpp` (`FailureInThe...CallbackDisconnectsTheClient`), `session_test.cpp` (`DisconnectsAClient...`). The adapter's own use of it has no test: see the manual check in `CONTRIBUTING.md` |
 | The wire strings are a contract between plugin and overlay | `WireMessages.*` and `WireContract.*`, as above |
 | Only `plugin/adapter/` includes compositor headers | `./check` greps for `hyprland/` and `hyprutils/` includes elsewhere |
 
@@ -162,7 +139,7 @@ cmake --workflow --preset gcc      # configure, build, test
 
 | Preset | Build | For |
 |---|---|---|
-| `dev` | clang, Debug, ASan + UBSan, `_GLIBCXX_ASSERTIONS`, in `build/dev` | Day-to-day work. A memory error, undefined behaviour or a leak fails the test that hits it. Its plugin is never loaded anywhere |
+| `dev` | clang, Debug, ASan + UBSan, `_GLIBCXX_ASSERTIONS`, in `build/dev` | Day-to-day work. A memory error, undefined behaviour or a leak fails the test that hits it |
 | `lint` | clang with clang-tidy, every finding an error, in `build/lint` | Static checks, naming and the function bans. Runs no tests. Ninja lints only what it rebuilds: `cmake --build build/lint --target clean` first for a full pass |
 | `gcc` | g++, RelWithDebInfo, in `build/gcc` | The release build with warnings as errors: the diagnostics only gcc gives |
 | `release` | as `gcc`, but warnings stay warnings, in `build/release` | What users build and install, so that a newer compiler's new warning does not break an install. The only plugin a human may load. Agents never build it (safety rule 2) |
@@ -190,9 +167,7 @@ the build with no change here. `main` takes only pull requests on which that
 job passed.
 
 - A failure that the latest run on `main` shows too comes from a package
-  update, not from the branch. Fix it first, in commits of its own, and tell
-  the owner they need a pull request of their own (safety rule 4: the owner
-  opens it).
+  update, not from the branch. Fix it in a pull request of its own first.
 - A new build dependency goes into the workflow's install step, into the
   requirements in `README.md` and, when the release build needs it, into
   `depends` or `makedepends` in `PKGBUILD`.
@@ -200,6 +175,10 @@ job passed.
 
 Every behaviour change comes with a test that fails without it. Do not weaken
 a check, warning or test to get green.
+
+`plugin/adapter/` cannot be tested without a compositor. After a change to it,
+ask the person you are working for to run the manual check in
+`CONTRIBUTING.md`. Never run any of it yourself (safety rule 1).
 
 ## Lint suppressions
 
@@ -247,32 +226,4 @@ a check, warning or test to get green.
 Conventional Commits: `type(scope): summary`, imperative, subject under 50
 characters. Add a body only for what the diff cannot show. One commit per
 logical change; purely mechanical changes go in commits that contain nothing
-else. Stage files explicitly and never commit build output. No
-`Co-Authored-By` or other trailers.
-
-## Manual check of the Hyprland adapter
-
-**For a human at the machine only. An agent never runs any of this** (safety
-rule 1). `plugin/adapter/` cannot be tested without a compositor, so after a
-change to it, or a Hyprland update, ask the owner to run this and report back.
-
-1. Build: `cmake --workflow --preset release`. Never the `dev` build.
-2. Clear the way: `hyprctl plugin list`. If a hyprcast plugin is loaded, unload
-   it with `hyprctl plugin unload <its path>`, since two copies cannot share
-   the socket. End a running overlay with `hyprcast-overlay quit`.
-3. Load: `hyprctl plugin load "$PWD/build/release/plugin/libhyprcast.so"`.
-   `hyprctl plugin list` shows `Hyprcast`.
-4. Start: `build/release/overlay/hyprcast-overlay toggle` in a terminal. Type
-   in another window: the keys appear.
-5. Toggle: run the same command from a second terminal. The overlay hides and
-   typing shows nothing. Run it again: typing shows again.
-6. Lock: with capture on, lock the session (`hyprlock`), type a few keys,
-   unlock. Nothing typed while locked appears; keys typed after unlocking do.
-7. Restart: `build/release/overlay/hyprcast-overlay restart` prints nothing,
-   exits 0, and the window comes back with capture still on.
-8. Unload: `build/release/overlay/hyprcast-overlay quit` exits 0 and the
-   overlay is gone; then
-   `hyprctl plugin unload "$PWD/build/release/plugin/libhyprcast.so"`.
-   Hyprland keeps running, `hyprctl plugin list` no longer shows the plugin,
-   and Hyprland's log has no hyprcast error.
-9. Load again whatever step 2 unloaded.
+else. Stage files explicitly and never commit build output.

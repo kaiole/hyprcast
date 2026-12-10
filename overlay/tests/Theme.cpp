@@ -519,6 +519,13 @@ protected:
         QCoreApplication::processEvents();
     }
 
+    // The event loop deletes a delegate that a view has removed, and these
+    // tests run none: without this the delegate is still queued when the
+    // process ends, and LeakSanitizer reports it.
+    void TearDown() override {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
     // Copies a shipped example into the user root, where it has to work as a
     // package of its own.
     void copyExample(const QString& id, const QStringList& files) const {

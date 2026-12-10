@@ -303,6 +303,29 @@ TEST(KeyboardInterpreterTest, KeymapChangeAndRemovalResetInputState) {
         << "removed keyboard cannot produce further output";
 }
 
+// The plugin sends no key while capture is paused. One that arrives anyway is
+// not shown.
+TEST(KeyboardInterpreterTest, IgnoresKeysWhileCaptureIsPaused) {
+    const auto keymap = makeKeymap("us");
+    KeyboardInterpreter interpreter;
+    const auto now = TimePoint {};
+    send(interpreter, snapshot(keymap), now);
+    send(interpreter, CastingStateMessage {.paused = true}, now);
+
+    EXPECT_TRUE(process(interpreter, key(1, 30, true), now).empty())
+        << "a key pressed while paused produces no output";
+    EXPECT_TRUE(heldLabels(interpreter).isEmpty())
+        << "a key pressed while paused is not held";
+    EXPECT_TRUE(process(interpreter, key(1, 30, false, 2), now).empty())
+        << "its release produces no output either";
+
+    // The keyboard is still known, so it was the pause that dropped the key.
+    send(interpreter, CastingStateMessage {.paused = false}, now);
+    const auto actions = process(interpreter, key(1, 30, true, 3), now);
+    ASSERT_EQ(actions.size(), 1) << "the same key is shown once enabled";
+    EXPECT_EQ(actions.front().text, QStringLiteral("a"));
+}
+
 // The plugin withdraws the keyboards when input stops flowing (capture paused,
 // session locked) and announces them again, as they are then, when it resumes.
 // Nothing from before the gap may survive it.

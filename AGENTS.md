@@ -134,6 +134,8 @@ and `server_test.cpp` is `plugin/server/tests/server_test.cpp`
 | While the session is locked nothing derived from input is sent, enabled or not | `session_test.cpp` (`SendsNothingDerivedFromInputWhileLocked`, `EnableWhileLockedAnnouncesNoKeyboards`) |
 | Nothing from a gap leaks out after it: every keyboard is announced afresh when input flows again, and the release of a key whose press was not sent is dropped | `session_test.cpp` (`EveryEnableSendsAFreshSnapshot`, `ResumesWithAFreshSnapshotAfterUnlock`, `DropsTheReleaseOf...`); the overlay side in `overlay/tests/Input.cpp` (`KeyboardInterpreterTest.ResentSnapshotReplacesKeyboardState`) and `overlay/tests/Ipc.cpp` (`ConnectionStateTest.FollowsResentSnapshots`) |
 | Only the connected client's `enable` turns capture on: nothing on the compositor side (Lua function, config value, compositor event) does | `session_test.cpp` (`OnlyAClientCommandUnpauses`) |
+| The overlay shows no key while it has been told that capture is paused | `overlay/tests/Input.cpp` (`KeyboardInterpreterTest.IgnoresKeysWhileCaptureIsPaused`) |
+| The overlay drops its connection when the plugin does not confirm a capture request, so that a request the plugin did receive ends with capture paused | `overlay/tests/Lifecycle.cpp` (`OverlayLifecycle.UnconfirmedRequestTimesOutAndDropsTheConnection`) |
 | The overlay asks nothing of a plugin that speaks another protocol version | `overlay/tests/Ipc.cpp` (`IncompatiblePlugin.*`), `overlay/tests/Lifecycle.cpp` (`OverlayLifecycle.IncompatiblePluginIsAskedForNothing`) and `overlay/tests/Reload.cpp` (`OverlayStartup.IncompatiblePluginIsAskedForNothing`) |
 
 "Locked" is Hyprland's session lock (`ext-session-lock-v1`, as `hyprlock`

@@ -1,9 +1,15 @@
 # Hyprcast
 
-Shows your keystrokes on screen in Hyprland.
+Hyprcast shows your keystrokes on screen in Hyprland for screencasts, tutorials and live demos.
+
+- Start and stop capture with a keybind.
+- Choose from [five themes](#themes) or [make your own in QML](docs/themes.md#make-a-theme).
+- [Customize](docs/configuration.md) the layout, colors and key labels in TOML. Changes apply on save.
+- [Choose which keyboards to show](docs/configuration.md#keyboard-filter).
+- Keep input from [session locks](#privacy) such as `hyprlock` off screen.
 
 <p align="center">
-  <img alt="Demo" src="docs/demo.avif" />
+  <img alt="Hyprcast displaying keystrokes in Hyprland" src="docs/demo.avif" />
 </p>
 
 ## Install
@@ -84,7 +90,10 @@ hl.bind("SUPER + O", hl.dsp.exec_cmd("hyprcast-overlay toggle"))
 hl.exec_cmd("hyprctl plugin load " .. os.getenv("HOME") .. "/.local/lib/libhyprcast.so")
 ```
 
-Press the key to show the overlay and start capturing. Press it again to hide it and stop capturing.
+Press `Super + O` to start capture. Press it again to stop.
+
+> [!WARNING]
+> **Capture stays on when the keys fade.** Passwords typed in a terminal or other ordinary window can appear on screen. If you're unsure whether capture is on, run `hyprcast-overlay quit` before typing anything private. See [Privacy](#privacy).
 
 ## Configure
 
@@ -106,23 +115,31 @@ Changes apply on save. See [configuration](docs/configuration.md) for all settin
 
 ## Themes
 
-| Theme | Look |
-|---|---|
-| `builtin:default` | Plain text (default) |
-| `keycaps` | Row of keycaps |
-| `ledger` | Vertical timeline |
-| `text-held` | Keycaps plus held modifiers |
-| `cascade` | Stack of keycaps |
+Set `id` under `[theme]` in `overlay.toml`. See [theme options and suggested window sizes](docs/themes.md#use-a-theme).
 
-Select one with `[theme] id`. See [themes](docs/themes.md) for options and making your own.
+| Theme | Preview |
+|---|:---:|
+| `builtin:default` | <img src="docs/previews/default.png" width="540" alt="Shortcuts shown as a line of plain text" /> |
+| `keycaps` | <img src="docs/previews/keycaps.png" width="540" alt="A row of keycaps grouped by shortcut" /> |
+| `text-held` | <img src="docs/previews/text-held.png" width="540" alt="Keycaps above a row of modifiers with Ctrl held" /> |
+
+| `ledger` | `cascade` |
+|:---:|:---:|
+| <img src="docs/previews/ledger.png" width="330" alt="A vertical timeline of shortcuts" /> | <img src="docs/previews/cascade.png" width="330" alt="A stack of keycaps with older shortcuts fading into the background" /> |
 
 ## Privacy
 
-- Capture is off until you press the toggle key, and stops when the overlay closes.
-- Nothing is sent to the overlay while the session is locked by a session-lock screen such as `hyprlock`, so a password typed there is never shown.
+- Capture starts off. Toggling it off or quitting the overlay stops capture. By default the keys fade after three seconds of inactivity, even while capture is on.
+- No keyboard input is sent to the overlay while the session is locked by a session-lock screen such as `hyprlock`. If capture was on, it resumes after unlocking.
 - A password typed anywhere else, such as a terminal, a polkit prompt or a locker that is an ordinary window, is shown like any other input while capture is on.
 - Keystrokes go over a local Unix socket under `$XDG_RUNTIME_DIR`, to one overlay at a time.
 - Themes run as code with your user's permissions. Only install themes you trust.
+
+## Contributing
+
+[Report a bug](https://github.com/kaiole/hyprcast/issues), improve the docs or send a fix. See [Contributing](CONTRIBUTING.md) for how to get started and when to discuss an idea first.
+
+Want to share a look you made? [Build and publish a theme](docs/themes.md#make-a-theme) without compiling Hyprcast.
 
 ## License
 

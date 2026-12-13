@@ -2,7 +2,11 @@
 
 Shows keystrokes on screen in Hyprland.
 
-## Hard safety rules
+This file instructs coding agents. Human contributors should start with
+[CONTRIBUTING.md](CONTRIBUTING.md) and can use the technical sections below
+as a reference.
+
+## Hard safety rules for coding agents
 
 Whoever develops this usually has Hyprland running on the same machine, with
 their desktop session in it. These rules have no exceptions.
@@ -170,8 +174,9 @@ cmake --workflow --preset gcc      # configure, build, test
 `dev`, `lint` and `gcc` treat warnings as errors; all four compile every
 header under an `include/` directory on its own.
 
-`./check` must pass before every commit: `clang-format --dry-run --Werror` over
-every `.cpp` and `.hpp` outside `build/`, the include rule above, then the
+For coding agents, `./check` must pass before every commit. It runs
+`clang-format --dry-run --Werror` over every `.cpp` and `.hpp` outside
+`build/`, checks the include rule above, then runs the
 three workflows. It takes under ten minutes from empty build directories. Run
 it with the session variables removed so nothing can reach the live
 compositor:
@@ -244,7 +249,8 @@ ask the person you are working for to run the manual check in
 
 ## Commits
 
-Conventional Commits: `type(scope): summary`, imperative, subject under 50
-characters. Add a body only for what the diff cannot show. One commit per
+Coding agents must use Conventional Commits: `type(scope): summary`,
+imperative, subject under 50 characters. Add a body only for what the
+diff cannot show. One commit per
 logical change; purely mechanical changes go in commits that contain nothing
 else. Stage files explicitly and never commit build output.

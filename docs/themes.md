@@ -2,6 +2,8 @@
 
 ## Use a theme
 
+[Compare the five included themes](../README.md#themes), then set one in `~/.config/hyprcast/overlay.toml`. For example:
+
 ```toml
 [theme]
 id = "keycaps"
@@ -15,11 +17,11 @@ spacing = 8
 |---|---|---|
 | `builtin:default` | none | default |
 | `keycaps` | [theme.toml](../overlay/examples/themes/keycaps/theme.toml) | default |
-| `ledger` | [theme.toml](../overlay/examples/themes/ledger/theme.toml) | default |
+| `ledger` | [theme.toml](../overlay/examples/themes/ledger/theme.toml) | `width = 320`, `height = 220` |
 | `text-held` | [README](../overlay/examples/themes/text-held/README.md) | `width = 600`, `height = 140` |
 | `cascade` | [README](../overlay/examples/themes/cascade/README.md) | `width = 420`, `height = 320` |
 
-Set the size under `[window]`. Each option in `theme.toml` lists its default, range, and description.
+Set the size under `[window]`. When switching themes, remove any `[theme.options]` the new theme doesn't support. Each example's `theme.toml` lists its options and defaults.
 
 ## Install a theme
 
@@ -35,30 +37,65 @@ Themes are QML code that runs with your user's permissions. Only install themes 
 
 ## Make a theme
 
-A theme is a folder with a `theme.toml` and a QML entry file. Copy an example theme and edit it.
+You only need two files and an installed overlay. This theme shows the most recent input as a single line of mint-green text, without a panel.
 
-After every edit, run `hyprcast-overlay restart`. It loads the theme again in the running overlay, without interrupting capture. If the theme fails to load, the command prints the QML error and the overlay shows the built-in theme until a restart loads yours.
-
-### `theme.toml`
+Create `~/.local/share/hyprcast/themes/mint/`. In that folder, save **`theme.toml`**:
 
 ```toml
 [theme]
-id = "my-theme"      # must match the folder name
-name = "My theme"
+id = "mint"
+name = "Mint"
 api_version = 1
-entry = "Main.qml"   # relative to the theme folder
+entry = "Main.qml"
 
 [options.accent]
 type = "color"
 default = "#72d6b0"
-description = "Accent color."
-
-[options.spacing]
-type = "integer"
-default = 5
-minimum = 0
-maximum = 24
+description = "Text color."
 ```
+
+Next to it, save **`Main.qml`**:
+
+```qml
+import QtQuick
+
+Text {
+    anchors.fill: parent
+    text: hyprcast.displayHistory.displayText
+    textFormat: Text.PlainText
+    color: hyprcast.options.accent
+    font.pixelSize: hyprcast.settings.fontSize
+    horizontalAlignment: Text.AlignRight
+    verticalAlignment: Text.AlignVCenter
+    elide: Text.ElideLeft
+}
+```
+
+`Text.PlainText` keeps typed markup like `<b>` literal. `Text.ElideLeft` keeps the newest keys in view when the line gets too long.
+
+If the overlay is running, run `hyprcast-overlay restart` so it discovers the new folder. Replace the theme sections in `~/.config/hyprcast/overlay.toml` with:
+
+```toml
+[theme]
+id = "mint"
+```
+
+Turn capture on if it's off and type a few keys. To try a different color, add this to `overlay.toml` and save:
+
+```toml
+[theme.options]
+accent = "#ffbc70"
+```
+
+Config changes apply on save. For a QML change, try `Text.AlignLeft` instead of `Text.AlignRight`, then run `hyprcast-overlay restart`. Capture stays as it is. If the QML fails to load, the command prints the error and the overlay shows the built-in theme until a restart loads yours.
+
+For a theme that draws each key separately, see [Keycaps](../overlay/examples/themes/keycaps). To share yours, publish the folder in your own repository with a screenshot, the theme ID and any recommended window size. People can [install it](#install-a-theme) without rebuilding Hyprcast.
+
+## Theme API
+
+### `theme.toml`
+
+The `id` must match the folder name. `entry` is relative to that folder. Use `api_version = 1` for the API below.
 
 - `id`: lowercase letters, digits, `.`, `_`, `-`. `builtin.*` is reserved.
 - Option names: lowercase letters, digits, `_`, starting with a letter.

@@ -6,4 +6,3 @@
 /pkg/
 /hyprcast/
 /*.pkg.tar.*
-/libjson-*.tar.gz

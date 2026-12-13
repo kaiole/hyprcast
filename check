@@ -1,5 +1,5 @@
 #!/bin/sh
-# The gate: formatting, then every preset's workflow. Run before each commit.
+# The merge gate: formatting, layering, then the lint, dev and gcc workflows.
 set -eu
 cd "$(dirname "$0")"
 

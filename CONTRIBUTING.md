@@ -1,40 +1,79 @@
 # Contributing
 
-Hyprcast sees every key typed in the session, so the rules about what leaves
-the compositor come before any feature. They are listed, with the tests that
-hold them, under [Invariants](AGENTS.md#invariants).
+Bug reports, fixes and documentation improvements are welcome. Small fixes
+can go straight to a pull request. For features, new dependencies or large
+refactors, please [open an issue](https://github.com/kaiole/hyprcast/issues)
+first so we can discuss the idea before you spend time on it.
 
-[`AGENTS.md`](AGENTS.md) is the technical guide: components, wire protocol,
-invariants, presets and conventions. Coding agents load it, and it is the
-reference for people too. This file covers what happens around the code.
+- **Reporting a bug?** Include your Hyprland version, what you did, what you
+  expected and what happened. Use dummy input in recordings and check them
+  for private information before sharing.
+- **Editing docs?** Check the links and examples you changed. No local build
+  needed.
+- **Making a theme?** You can [build and share it](docs/themes.md#make-a-theme)
+  in your own repository. Please ask first if you'd like to add a bundled
+  theme.
 
-## Setting up
+## What makes a good change
 
-Install the requirements listed under [From source](README.md#from-source),
-then:
+Focus on one problem. We're unlikely to merge unrelated cleanup, cosmetic
+rewrites or abstractions without a concrete use case.
+
+The plugin runs inside Hyprland and sees every keystroke. Privacy and
+compositor stability come first. If you work on capture or the compositor,
+read the [invariants and their tests](AGENTS.md#invariants). Don't weaken
+a test, warning or privacy guarantee to get a change through.
+
+AI-assisted contributions are welcome. Review and test what you submit.
+You should be able to explain the problem, how your change works and how
+you verified it, regardless of what tools you used.
+
+## Building and testing
+
+Install the [source build requirements](README.md#from-source) plus Clang
+with its AddressSanitizer and UndefinedBehaviorSanitizer runtimes. For the
+full checks you'll also need `clang-format` and `clang-tidy`.
 
 ```sh
 cmake --workflow --preset dev
 ```
 
-This configures, builds and tests in `build/dev` with the sanitizers on. The
-tests use temporary directories of their own, not your session's. Never load
-the plugin from `build/dev` into a compositor.
+This configures, builds and tests in `build/dev`. The tests use temporary
+directories, not your desktop session. **Never load the sanitizer-built
+plugin from `build/dev` into a compositor.**
 
-## Before you open a pull request
+While working, rebuild and run the relevant tests. For example, for a change
+to the capture rules:
 
-- `./check` passes. [Verifying a change](AGENTS.md#verifying-a-change) has the
-  command to run it with. CI runs the same script on every pull request, and
-  `main` takes only pull requests on which it passed.
-- A change in behaviour comes with a test that fails without it.
-- A change a user can see updates `README.md` or `docs/`.
-- Commits follow [Conventional Commits](AGENTS.md#commits), one per logical
-  change.
+```sh
+cmake --build --preset dev
+ctest --preset dev -R 'SessionTest\.'
+```
 
-Say so in the description, with the reason, when a pull request
+See the [directory map](AGENTS.md#directory-map) if you're not sure where
+to start. The rest of `AGENTS.md` is a reference, not a required read.
 
-- changes or removes a test named under [Invariants](AGENTS.md#invariants), or
-- changes the [wire protocol](AGENTS.md#wire-protocol).
+## Opening a pull request
+
+- Explain the problem, the fix and what you tested. For a visual change,
+  a screenshot or short recording helps.
+- For a behaviour change, include a test that fails without the change.
+  For user-visible changes, update `README.md` or `docs/`.
+- Explain any [wire protocol](AGENTS.md#wire-protocol) changes and any
+  edits or removals of tests listed under [invariants](AGENTS.md#invariants).
+- For [adapter](#changes-to-the-hyprland-adapter) or
+  [packaging](#changes-to-packaging) changes, run the manual checks below.
+
+We prefer [Conventional Commits](https://www.conventionalcommits.org/)
+and one commit per logical change, but neither is required.
+
+CI must pass before merge. If you can, run the same checks locally before
+submitting code (formatting, layering, lint, sanitizer and GCC builds):
+
+```sh
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY \
+    -u HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR="$(mktemp -d)" ./check
+```
 
 ## Changes to the Hyprland adapter
 

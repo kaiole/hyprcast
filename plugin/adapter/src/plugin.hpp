@@ -12,7 +12,7 @@ namespace hyprcast {
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 inline HANDLE plugin_handle = nullptr;
 
-inline constexpr std::string_view plugin_name = "Hyprcast";
+inline constexpr std::string_view plugin_name = "hyprcast";
 inline constexpr std::string_view description = "Keycaster for Hyprland";
 inline constexpr std::string_view author = "kaiole";
 inline constexpr std::string_view version = project_version;

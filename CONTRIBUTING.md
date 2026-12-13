@@ -48,7 +48,7 @@ for a person at the machine: a coding agent never runs any of them.
    it with `hyprctl plugin unload <its path>`, since two copies cannot share
    the socket. End a running overlay with `hyprcast-overlay quit`.
 3. Load: `hyprctl plugin load "$PWD/build/release/plugin/libhyprcast.so"`.
-   `hyprctl plugin list` shows `Hyprcast`.
+   `hyprctl plugin list` shows `hyprcast`.
 4. Start: `build/release/overlay/hyprcast-overlay toggle` in a terminal. Type
    in another window: the keys appear.
 5. Toggle: run the same command from a second terminal. The overlay hides and
@@ -63,3 +63,19 @@ for a person at the machine: a coding agent never runs any of them.
    Hyprland keeps running, `hyprctl plugin list` no longer shows the plugin,
    and Hyprland's log has no hyprcast error.
 9. Load again whatever step 2 unloaded.
+
+## Changes to packaging
+
+`./check` runs neither `hyprpm.toml` nor `PKGBUILD`. After a change to one of
+them, or to a CMake option it passes, try it yourself. Like the steps above,
+these are for a person: a coding agent never runs any of them.
+
+- `hyprpm.toml`: push the commit and unload any hyprcast plugin, as in step 2
+  above. Then `hyprpm add <repository URL> <commit>` and
+  `hyprpm enable hyprcast`: `hyprctl plugin list` shows `hyprcast`.
+  `hyprpm remove hyprcast` takes it out again.
+- `PKGBUILD`: `makepkg -f` in a directory that holds nothing else. It builds
+  `main` from GitHub, so for a change that is not merged yet, add
+  `#branch=<your branch>` to the entry in `source` for the test.
+  `pacman -Qlp` on the package lists `hyprcast-overlay`, the example themes
+  and the licence, and no `libhyprcast.so`.

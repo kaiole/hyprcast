@@ -7,8 +7,8 @@ Shows keystrokes on screen in Hyprland.
 Whoever develops this usually has Hyprland running on the same machine, with
 their desktop session in it. These rules have no exceptions.
 
-1. Never interact with the running Hyprland: no `hyprctl`, never load or reload
-   a plugin, never run the built `hyprcast-overlay` against the real session.
+1. Never interact with the running Hyprland: no `hyprctl`, no `hyprpm`, never
+   load or reload a plugin, never run the built `hyprcast-overlay` against the real session.
    Anything that could open the socket runs with `XDG_RUNTIME_DIR` pointing at
    a fresh temporary directory. Tests create their own temporary directories
    and never use the real runtime directory.
@@ -67,6 +67,27 @@ the target `hyprcast_<library>` and the alias `hyprcast::<library>`. The
 libraries build and are tested without Hyprland. Logic belongs in a library,
 and the adapter stays as thin as the Hyprland API allows. Only
 `hyprcast-overlay`, `libhyprcast.so` and the example themes are installed.
+
+## Distribution
+
+The two components reach users separately, because only the plugin has to be
+built again for every Hyprland update.
+
+| Part | File | What it builds |
+|---|---|---|
+| plugin | `hyprpm.toml` | hyprpm clones the repository and runs the build steps in its clone: the plugin alone (`HYPRCAST_BUILD_OVERLAY=OFF`, no tests), into that clone's `build/hyprpm`. It keeps `libhyprcast.so` and nothing else |
+| overlay | `PKGBUILD` | The package `hyprcast-git`: the `release` preset with `HYPRCAST_BUILD_PLUGIN=OFF`, installing `hyprcast-overlay` and the example themes |
+
+- Each component has to configure and build with the other switched off, and
+  the plugin without Qt or Ninja.
+- The plugin's section in `hyprpm.toml` carries the name the plugin reports
+  to Hyprland (`plugin_name` in `plugin/adapter/src/plugin.hpp`): hyprpm
+  compares the two to tell what is loaded. Change both together.
+- Plugin and overlay are updated separately, so users do run mismatched
+  pairs: the protocol version is what keeps that safe.
+- The gate runs neither file. After a change to one, or to a CMake option it
+  passes, ask the person you are working for to run the check under
+  "Changes to packaging" in `CONTRIBUTING.md`.
 
 ## Wire protocol
 
@@ -171,8 +192,8 @@ job passed.
 - A failure that the latest run on `main` shows too comes from a package
   update, not from the branch. Fix it in a pull request of its own first.
 - A new build dependency goes into the workflow's install step, into the
-  requirements in `README.md` and, when the release build needs it, into
-  `depends` or `makedepends` in `PKGBUILD`.
+  requirements in `README.md` and, when the overlay's release build needs it,
+  into `depends` or `makedepends` in `PKGBUILD`.
 - Actions are pinned by commit, with the release in a comment.
 
 Every behaviour change comes with a test that fails without it. Do not weaken
@@ -218,8 +239,6 @@ ask the person you are working for to run the manual check in
   bumping the version.
 - Dependencies fetched at configure time are pinned by URL and hash
   (`plugin/CMakeLists.txt`, `overlay/CMakeLists.txt`, `cmake/gtest.cmake`).
-  `PKGBUILD` repeats the libjson pin and refuses to build when the two
-  differ: change both together.
 - A user-visible change updates `README.md` or `docs/` in the same commit
   series.
 

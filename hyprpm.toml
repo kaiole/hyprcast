@@ -1,0 +1,24 @@
+# Lets hyprpm build and load the plugin: hyprpm add <this repository>.
+#
+# hyprpm clones the repository, runs each build step from its root with
+# PKG_CONFIG_PATH leading to the headers of the running Hyprland, and keeps
+# only the file named by output. The overlay is a separate program with a
+# package of its own: see PKGBUILD.
+
+[repository]
+name = "hyprcast"
+authors = ["kaiole"]
+
+# hyprpm finds out what is loaded by comparing this name with the names
+# Hyprland lists, so it is the name the plugin reports: plugin_name in
+# plugin/adapter/src/plugin.hpp. Change both together.
+[hyprcast]
+description = "Sends keystrokes to hyprcast-overlay, which shows them on screen"
+authors = ["kaiole"]
+output = "build/hyprpm/plugin/libhyprcast.so"
+# The release preset's configuration without the preset, which would need
+# Ninja: hyprpm itself gets by with cmake, make and gcc.
+build = [
+    "cmake -S . -B build/hyprpm -DCMAKE_BUILD_TYPE=RelWithDebInfo -DHYPRCAST_BUILD_OVERLAY=OFF -DBUILD_TESTING=OFF",
+    "cmake --build build/hyprpm --target hyprcast --parallel \"$(nproc)\"",
+]
